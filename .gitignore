@@ -11,3 +11,7 @@ local.properties
 keystore.properties
 secrets.properties
 .env
+
+# Generated release APKs are published as GitHub Release assets, not committed.
+# This also covers the old local binaries under releases/.
+*.apk

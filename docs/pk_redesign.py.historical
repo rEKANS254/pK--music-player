@@ -1,3 +1,7 @@
+# DO NOT RUN - HISTORICAL ARTIFACT ONLY.
+# This retired script rewrites app/src/main/java/com/rekans/pk/MainActivity.java
+# in place. It is retained solely for change history; never execute it against
+# a working tree. Audit finding #46.
 from pathlib import Path
 import shutil
 

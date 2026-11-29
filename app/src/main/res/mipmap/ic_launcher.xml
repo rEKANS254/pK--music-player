@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Legacy (pre-Android 8) square launcher icon fallback. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M0,0L108,0L108,108L0,108Z"
+        android:fillColor="#0C0C0F" />
+    <path
+        android:pathData="M54,21a33,33 0 1,0 0,66a33,33 0 1,0 0,-66"
+        android:fillColor="#00000000"
+        android:strokeColor="#B0B0BA"
+        android:strokeWidth="2" />
+    <path
+        android:pathData="M54,25a29,29 0 1,0 0,58a29,29 0 1,0 0,-58"
+        android:fillColor="#FF3045" />
+    <path
+        android:pathData="M39,70L39,40L51,40A9,9 0 0,1 51,58L39,58"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M62,70L62,40M78,42L63,57M64,55L78,68"
+        android:fillColor="#00000000"
+        android:strokeColor="#87CEEB"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

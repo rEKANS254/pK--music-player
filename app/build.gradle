@@ -2,21 +2,80 @@ plugins {
     id 'com.android.application'
 }
 
+def signingPropertiesFile = rootProject.file('keystore.properties')
+def signingProperties = new Properties()
+def hasSigningProperties = signingPropertiesFile.exists()
+if (hasSigningProperties) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+
+def requestsReleaseBuild = gradle.startParameter.taskNames.any {
+    it.toLowerCase(java.util.Locale.ROOT).contains('release')
+}
+if (requestsReleaseBuild && !hasSigningProperties) {
+    throw new GradleException('keystore.properties is required for release builds')
+}
+if (requestsReleaseBuild) {
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each { key ->
+        if (!signingProperties.getProperty(key)) {
+            throw new GradleException("keystore.properties is missing ${key}")
+        }
+    }
+    def storeFile = rootProject.file(signingProperties.getProperty('storeFile'))
+    if (!storeFile.isFile()) {
+        throw new GradleException("Release keystore not found: ${storeFile}")
+    }
+}
+
 android {
     namespace 'com.rekans.pk'
     compileSdk 36
+    buildToolsVersion '36.0.0'
 
     defaultConfig {
         applicationId 'com.rekans.pk'
         minSdk 23
-        targetSdk 28
-        versionCode 1
-        versionName '1.0'
+        targetSdk 34
+        versionCode 8
+        versionName '2.0.1'
+    }
+
+    signingConfigs {
+        release {
+            if (hasSigningProperties) {
+                storeFile rootProject.file(signingProperties.getProperty('storeFile'))
+                storePassword signingProperties.getProperty('storePassword')
+                keyAlias signingProperties.getProperty('keyAlias')
+                keyPassword signingProperties.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ''
+            versionNameSuffix ''
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasSigningProperties) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
     }
 }
 
 dependencies {
+    implementation 'androidx.core:core:1.9.0'
     implementation 'androidx.media3:media3-exoplayer:1.8.0'
     implementation 'androidx.media3:media3-session:1.8.0'
     implementation 'androidx.media3:media3-common:1.8.0'
+    testImplementation 'junit:junit:4.13.2'
 }

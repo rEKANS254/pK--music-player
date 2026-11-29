@@ -1,0 +1,229 @@
+name: Dry-run signed release (no publish)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_dry_run:
+        description: 'Type DRY-RUN to confirm a non-publishing verification build'
+        required: true
+        default: 'DRY-RUN'
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    name: Build and verify signed release without publishing
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify dry-run trigger and branch context
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CONFIRM_DRY_RUN: ${{ github.event.inputs.confirm_dry_run }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::error::This workflow only supports manual workflow_dispatch"
+            exit 1
+          fi
+          if [ "$CONFIRM_DRY_RUN" != "DRY-RUN" ]; then
+            echo "::error::Dry-run confirmation must be exactly DRY-RUN"
+            exit 1
+          fi
+          if [ "$REF_TYPE" != "branch" ]; then
+            echo "::error::Run this dry-run from a branch, not a tag"
+            exit 1
+          fi
+          echo "Dry-run confirmed on branch $REF_NAME; publishing is disabled."
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.9.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.1'
+
+      - name: Verify Gradle version
+        run: gradle --version | head -5
+
+      - name: Run Gradle JVM unit tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run custom QueueUtils regression tests
+        env:
+          PK_SKIP_GRADLE_TEST: '1'
+        run: sh scripts/run-regression-tests.sh
+
+      - name: Require signing secrets
+        env:
+          PK_SIGNING_KEYSTORE_BASE64: ${{ secrets.PK_SIGNING_KEYSTORE_BASE64 }}
+          PK_SIGNING_STORE_PASSWORD: ${{ secrets.PK_SIGNING_STORE_PASSWORD }}
+          PK_SIGNING_KEY_ALIAS: ${{ secrets.PK_SIGNING_KEY_ALIAS }}
+          PK_SIGNING_KEY_PASSWORD: ${{ secrets.PK_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -eu
+          missing=0
+          for name in \
+            PK_SIGNING_KEYSTORE_BASE64 \
+            PK_SIGNING_STORE_PASSWORD \
+            PK_SIGNING_KEY_ALIAS \
+            PK_SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub Secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Write local signing config from secrets
+        env:
+          PK_SIGNING_KEYSTORE_BASE64: ${{ secrets.PK_SIGNING_KEYSTORE_BASE64 }}
+          PK_SIGNING_STORE_PASSWORD: ${{ secrets.PK_SIGNING_STORE_PASSWORD }}
+          PK_SIGNING_KEY_ALIAS: ${{ secrets.PK_SIGNING_KEY_ALIAS }}
+          PK_SIGNING_KEY_PASSWORD: ${{ secrets.PK_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          SIGN_DIR="$RUNNER_TEMP/pk-signing"
+          mkdir -p "$SIGN_DIR"
+          printf '%s' "$PK_SIGNING_KEYSTORE_BASE64" \
+            | base64 --decode > "$SIGN_DIR/pk-release.jks"
+          test -s "$SIGN_DIR/pk-release.jks"
+
+          escape_prop() {
+            printf '%s' "$1" | sed -e 's/\\/\\\\/g'
+          }
+
+          {
+            printf 'storeFile=%s\n' "$(escape_prop "$SIGN_DIR/pk-release.jks")"
+            printf 'storePassword=%s\n' "$(escape_prop "$PK_SIGNING_STORE_PASSWORD")"
+            printf 'keyAlias=%s\n' "$(escape_prop "$PK_SIGNING_KEY_ALIAS")"
+            printf 'keyPassword=%s\n' "$(escape_prop "$PK_SIGNING_KEY_PASSWORD")"
+          } > keystore.properties
+          chmod 600 keystore.properties "$SIGN_DIR/pk-release.jks"
+
+          keytool -list \
+            -keystore "$SIGN_DIR/pk-release.jks" \
+            -storepass "$PK_SIGNING_STORE_PASSWORD" \
+            -alias "$PK_SIGNING_KEY_ALIAS" > /dev/null
+
+      - name: Build signed release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature validity
+        run: |
+          set -eu
+          if ! command -v apksigner > /dev/null 2>&1; then
+            export PATH="${ANDROID_HOME:-}/build-tools/36.0.0:$PATH"
+          fi
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_PATH"
+          apksigner verify --print-certs "$APK_PATH" > /dev/null
+
+      - name: Verify package name, versionName and versionCode
+        run: |
+          set -eu
+          if ! command -v aapt > /dev/null 2>&1; then
+            export PATH="${ANDROID_HOME:-}/build-tools/36.0.0:$PATH"
+          fi
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          badging="$(aapt dump badging "$APK_PATH")"
+          printf '%s\n' "$badging" | grep -q "package: name='com.rekans.pk'"
+          printf '%s\n' "$badging" | grep -q "versionCode='8'"
+          printf '%s\n' "$badging" | grep -q "versionName='2.0.1'"
+          echo "Verified package com.rekans.pk versionCode 8 versionName 2.0.1"
+
+      - name: Verify trusted release signer digest
+        env:
+          EXPECTED_SIGNER_SHA256: "3d79c5954abe85f68488dcf4b9fa5f6e3b2bf8a8e29a7311c08f8ddecb69982d"
+        run: |
+          set -euo pipefail
+          if ! command -v apksigner > /dev/null 2>&1; then
+            export PATH="${ANDROID_HOME:-}/build-tools/36.0.0:$PATH"
+          fi
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_PATH"
+
+          cert_output="$(apksigner verify --verbose --print-certs "$APK_PATH")"
+          if ! printf '%s\n' "$cert_output" | grep -q 'Verified using v1 scheme (JAR signing): true'; then
+            echo "::error::Release APK is not v1 signed"
+            exit 1
+          fi
+          if ! printf '%s\n' "$cert_output" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true'; then
+            echo "::error::Release APK is not v2 signed"
+            exit 1
+          fi
+
+          actual_digests="$(printf '%s\n' "$cert_output" \
+            | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' \
+            | tr -d ':' \
+            | tr '[:upper:]' '[:lower:]' \
+            | sort -u)"
+          expected_digest="$(printf '%s' "$EXPECTED_SIGNER_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+
+          if [ -z "$actual_digests" ]; then
+            echo "::error::Could not read a signer certificate SHA-256 digest from the APK"
+            exit 1
+          fi
+          while IFS= read -r digest; do
+            [ -z "$digest" ] && continue
+            if [ "$digest" != "$expected_digest" ]; then
+              echo "::error::Release APK signer digest $digest does not match trusted digest $expected_digest"
+              exit 1
+            fi
+          done <<EOF
+          $actual_digests
+          EOF
+          echo "Verified release APK signer digest $expected_digest"
+
+      - name: Generate deterministic APK and SHA-256 checksum
+        run: |
+          set -eu
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          APK_NAME="PK-Music-Player-dry-run-2.0.1.apk"
+          cp "$APK_PATH" "$APK_NAME"
+          sha256sum "$APK_NAME" > "${APK_NAME}.sha256"
+          sha256sum -c "${APK_NAME}.sha256"
+          cat "${APK_NAME}.sha256"
+
+      - name: Upload dry-run APK and checksum artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pk-release-dry-run-2.0.1
+          path: |
+            PK-Music-Player-dry-run-2.0.1.apk
+            PK-Music-Player-dry-run-2.0.1.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Confirm no publish path exists
+        run: |
+          echo "Dry-run completes here. This job has read-only contents permission and no publishing step."
+
+      - name: Remove local signing material
+        if: always()
+        run: |
+          rm -f keystore.properties
+          rm -rf "${RUNNER_TEMP:-/tmp}/pk-signing"

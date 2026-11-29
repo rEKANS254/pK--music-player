@@ -1,3 +1,19 @@
 plugins {
     id 'com.android.application' version '9.0.0' apply false
 }
+
+// Local-only overrides stay in untracked local.properties so CI can use the
+// AGP-managed AAPT2 binary. Safe to leave absent.
+def localPropertiesFile = rootProject.file('local.properties')
+def aapt2Override = null
+if (localPropertiesFile.exists()) {
+    def localProperties = new Properties()
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+    aapt2Override = localProperties.getProperty('android.aapt2FromMavenOverride')
+}
+if (aapt2Override != null && !aapt2Override.trim().isEmpty()) {
+    allprojects {
+        project.extensions.extraProperties.set(
+                'android.aapt2FromMavenOverride', aapt2Override.trim())
+    }
+}
