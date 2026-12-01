@@ -26,10 +26,12 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
@@ -51,8 +53,12 @@ import android.util.Base64;
 import android.util.Log;
 import android.util.LruCache;
 import android.util.Size;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -262,7 +268,7 @@ extends Activity {
     private QueueSource currentQueueSource = null;
     private boolean pendingPlaybackRestore = true;
     private long lastPersistedPositionMs = -1L;
-    private TextView nowTitle;
+    private MarqueeTextView nowTitle;
     private TextView nowArtist;
     private TextView coverPlaceholder;
     private FrameLayout vinylDisc;
@@ -306,6 +312,32 @@ extends Activity {
     });
     private boolean activityResumed = false;
     private boolean userSeeking = false;
+    private boolean playbackGestureDown = false;
+    private boolean playbackGestureVolumeActive = false;
+    private boolean playbackGestureHorizontal = false;
+    private float playbackGestureDownX = 0.0f;
+    private float playbackGestureDownY = 0.0f;
+    private float playbackGestureLastY = 0.0f;
+    private float playbackGestureVolumeAnchorY = 0.0f;
+    private int playbackGestureVolumeSteps = 0;
+    private int playbackGesturePointerId = -1;
+    private Toast playbackVolumeToast;
+    private final Runnable playbackLongPressRunnable = new Runnable(){
+
+        @Override
+        public void run() {
+            if (MainActivity.this.activityDestroyed || !MainActivity.this.playbackGestureDown || MainActivity.this.playbackGestureHorizontal || MainActivity.this.playbackGestureVolumeActive) {
+                return;
+            }
+            MainActivity.this.playbackGestureVolumeActive = true;
+            MainActivity.this.playbackGestureVolumeAnchorY = MainActivity.this.playbackGestureLastY;
+            MainActivity.this.playbackGestureVolumeSteps = 0;
+            if (MainActivity.this.playerRoot != null) {
+                MainActivity.this.playerRoot.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+            MainActivity.this.showMusicVolumeHud();
+        }
+    };
     private boolean shuffleEnabled = false;
     private int repeatMode = 0;
     private static final int AUDIO_PERMISSION_CODE = 101;
@@ -361,6 +393,7 @@ extends Activity {
             MainActivity.this.updatePlayButton();
             MainActivity.this.updateMiniPlayer();
             MainActivity.this.updateFavouriteButton();
+            MainActivity.this.updateTitleMarquee();
         }
 
         public void onPlaybackStateChanged(int playbackState) {
@@ -685,6 +718,9 @@ extends Activity {
             }
         }
         boolean bl = playerVisible = screen == this.playerRoot;
+        if (!playerVisible) {
+            this.cancelPlaybackGestures();
+        }
         if (this.bottomNav != null) {
             this.bottomNav.setVisibility(playerVisible ? 8 : 0);
         }
@@ -694,6 +730,7 @@ extends Activity {
         } else {
             this.updateMiniPlayer();
         }
+        this.updateTitleMarquee();
     }
 
     private void showLibraryDestination(View screen) {
@@ -818,6 +855,7 @@ extends Activity {
         this.activityResumed = true;
         activityRef = new WeakReference<MainActivity>(this);
         this.syncUpdateDownloadUi();
+        this.updateTitleMarquee();
         if (!this.showingPlayerScreen && this.currentScreen == this.homeScreen) {
             this.playLogoTypewriter();
         }
@@ -825,8 +863,10 @@ extends Activity {
 
     protected void onPause() {
         this.activityResumed = false;
+        this.cancelPlaybackGestures();
         ++this.logoGeneration;
         this.settleLogo();
+        this.updateTitleMarquee();
         super.onPause();
     }
 
@@ -930,7 +970,7 @@ extends Activity {
         nowPanel.setOrientation(1);
         nowPanel.setPadding(this.dp(4), this.dp(6), this.dp(4), this.dp(8));
         nowPanel.setBackgroundColor(this.SURFACE);
-        this.nowTitle = new TextView((Context)this);
+        this.nowTitle = new MarqueeTextView((Context)this);
         this.nowTitle.setText((CharSequence)"No song selected");
         this.nowTitle.setTextColor(this.WHITE);
         this.nowTitle.setTextSize(16.0f);
@@ -956,16 +996,22 @@ extends Activity {
         int coverSize = Math.max(136, Math.min(304, screenHeightDp - 390));
         coverSize = Math.min(coverSize, Math.max(136, screenWidthDp - 68));
         this.vinylDisc = new FrameLayout((Context)this);
+        int artworkCorner = this.dp(20);
         GradientDrawable coverBackground = new GradientDrawable();
-        coverBackground.setColor(Color.rgb((int)66, (int)66, (int)84));
-        coverBackground.setCornerRadius(0.0f);
+        coverBackground.setColor(Color.BLACK);
+        coverBackground.setCornerRadius((float)artworkCorner);
         this.vinylDisc.setBackground((Drawable)coverBackground);
+        this.vinylDisc.setOutlineProvider(new ViewOutlineProvider(){
+
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), (float)artworkCorner);
+            }
+        });
         this.vinylDisc.setClipToOutline(true);
         this.albumArtwork = new ImageView((Context)this);
-        this.albumArtwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        this.albumArtwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
         this.albumArtwork.setImageDrawable(this.makeFallbackArtwork());
-        this.albumArtwork.setBackground((Drawable)coverBackground);
-        this.albumArtwork.setClipToOutline(true);
+        this.albumArtwork.setBackgroundColor(Color.BLACK);
         this.displayedArtworkKey = "";
         ++this.artworkGeneration;
         this.vinylDisc.addView((View)this.albumArtwork, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -1));
@@ -1170,8 +1216,6 @@ extends Activity {
         this.nowTitle.setTextColor(this.WHITE);
         this.nowTitle.setGravity(17);
         this.nowTitle.setMaxLines(1);
-        this.nowTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-        this.nowTitle.setSelected(true);
         this.nowTitle.setPadding(this.dp(4), this.dp(5), this.dp(4), this.dp(2));
         this.nowArtist.setTextSize(Math.max(13.0f, Math.min(16.0f, (float)controlWidthDp / 24.0f)));
         this.nowArtist.setEllipsize(TextUtils.TruncateAt.END);
@@ -1267,6 +1311,7 @@ extends Activity {
         this.playerRoot.setBackgroundColor(this.PLAYER_BG);
         ((ScrollView)this.playerRoot).setFillViewport(true);
         ((ScrollView)this.playerRoot).addView((View)this.playerScreen, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -2));
+        this.installPlayerGestures(this.playerRoot);
         this.buildHomeScreen();
         this.buildBrowseScreen();
         this.buildDetailScreen();
@@ -1934,6 +1979,14 @@ extends Activity {
         this.updateFavouriteButton();
         this.updateProgress();
         this.chooseQuoteForCurrentSong();
+    }
+
+    private void updateTitleMarquee() {
+        if (this.nowTitle == null) {
+            return;
+        }
+        boolean playing = this.controller != null && this.controller.isPlaying();
+        this.nowTitle.setMarqueeEnabled(playing && this.showingPlayerScreen && this.activityResumed && !this.activityDestroyed);
     }
 
     private void loadSavedTheme() {
@@ -4801,6 +4854,7 @@ extends Activity {
                 this.quoteText.setVisibility(4);
             }
             this.clearDisplayedArtwork();
+            this.updateTitleMarquee();
             this.updatePlayButton();
             this.updateProgress();
             return;
@@ -4809,6 +4863,7 @@ extends Activity {
         this.nowTitle.setText(metadata.title != null ? metadata.title : "Unknown title");
         this.nowArtist.setText(metadata.artist != null ? metadata.artist : "Unknown artist");
         this.updateAlbumArtwork(metadata, item);
+        this.updateTitleMarquee();
         this.updatePlayButton();
         this.updateProgress();
     }
@@ -5255,9 +5310,9 @@ extends Activity {
     private Drawable makeFallbackArtwork() {
         GradientDrawable fallback = new GradientDrawable();
         fallback.setShape(0);
-        fallback.setColor(Color.rgb((int)24, (int)18, (int)28));
-        fallback.setCornerRadius((float)this.dp(24));
-        fallback.setStroke(this.dp(1), this.RED);
+        fallback.setColor(this.SURFACE);
+        fallback.setCornerRadius((float)this.dp(20));
+        fallback.setStroke(this.dp(1), Color.rgb((int)58, (int)58, (int)66));
         return fallback;
     }
 
@@ -5429,12 +5484,174 @@ extends Activity {
         view.clearFocus();
     }
 
+    private void installPlayerGestures(View surface) {
+        if (surface == null) {
+            return;
+        }
+        final int touchSlop = ViewConfiguration.get((Context)this).getScaledTouchSlop();
+        final int swipeThreshold = this.dp(72);
+        final int volumeStep = Math.max(1, this.dp(28));
+        surface.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    this.handler.removeCallbacks(this.playbackLongPressRunnable);
+                    this.playbackGestureDown = true;
+                    this.playbackGestureVolumeActive = false;
+                    this.playbackGestureHorizontal = false;
+                    this.playbackGestureDownX = event.getX();
+                    this.playbackGestureDownY = event.getY();
+                    this.playbackGestureLastY = event.getY();
+                    this.playbackGesturePointerId = event.getPointerId(0);
+                    this.handler.postDelayed(this.playbackLongPressRunnable, 420L);
+                    return false;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    if (!this.playbackGestureDown) {
+                        return false;
+                    }
+                    int pointerIndex = event.findPointerIndex(this.playbackGesturePointerId);
+                    if (pointerIndex < 0) {
+                        return false;
+                    }
+                    float x = event.getX(pointerIndex);
+                    float y = event.getY(pointerIndex);
+                    float dx = x - this.playbackGestureDownX;
+                    float dy = y - this.playbackGestureDownY;
+                    this.playbackGestureLastY = y;
+                    if (this.playbackGestureVolumeActive) {
+                        int steps = Math.round((this.playbackGestureVolumeAnchorY - y) / (float)volumeStep);
+                        int delta = steps - this.playbackGestureVolumeSteps;
+                        if (delta != 0) {
+                            this.playbackGestureVolumeSteps = steps;
+                            this.adjustMusicVolume(delta);
+                        }
+                        return true;
+                    }
+                    if (Math.abs(dx) > (float)touchSlop && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                        this.playbackGestureHorizontal = true;
+                        this.handler.removeCallbacks(this.playbackLongPressRunnable);
+                        return true;
+                    }
+                    if (Math.abs(dx) > (float)touchSlop || Math.abs(dy) > (float)touchSlop) {
+                        this.handler.removeCallbacks(this.playbackLongPressRunnable);
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_UP: {
+                    this.handler.removeCallbacks(this.playbackLongPressRunnable);
+                    boolean wasVolume = this.playbackGestureVolumeActive;
+                    boolean wasHorizontal = this.playbackGestureHorizontal;
+                    float dx = event.getX() - this.playbackGestureDownX;
+                    this.playbackGestureDown = false;
+                    this.playbackGestureVolumeActive = false;
+                    this.playbackGestureHorizontal = false;
+                    this.playbackGesturePointerId = -1;
+                    if (wasVolume) {
+                        return true;
+                    }
+                    if (wasHorizontal && Math.abs(dx) >= (float)swipeThreshold) {
+                        this.switchTrackBySwipe(dx < 0.0f);
+                        return true;
+                    }
+                    return false;
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    this.cancelPlaybackGestures();
+                    return false;
+                }
+                default:
+                    return false;
+            }
+        });
+    }
+
+    private void cancelPlaybackGestures() {
+        this.handler.removeCallbacks(this.playbackLongPressRunnable);
+        this.playbackGestureDown = false;
+        this.playbackGestureVolumeActive = false;
+        this.playbackGestureHorizontal = false;
+        this.playbackGesturePointerId = -1;
+    }
+
+    private void adjustMusicVolume(int steps) {
+        AudioManager audioManager = (AudioManager)this.getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager == null) {
+            return;
+        }
+        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int target = Math.max(0, Math.min(max, current + steps));
+        if (target != current) {
+            try {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            }
+            catch (RuntimeException e) {
+                Log.w("PK", "Unable to change music volume", (Throwable)e);
+            }
+        }
+        this.showMusicVolumeHud();
+    }
+
+    private void showMusicVolumeHud() {
+        if (this.activityDestroyed) {
+            return;
+        }
+        AudioManager audioManager = (AudioManager)this.getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager == null) {
+            return;
+        }
+        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int percent = max <= 0 ? 0 : Math.round(current * 100.0f / (float)max);
+        if (this.playbackVolumeToast == null) {
+            this.playbackVolumeToast = Toast.makeText((Context)this, (CharSequence)"", Toast.LENGTH_SHORT);
+        }
+        this.playbackVolumeToast.setText((CharSequence)("Volume " + percent + "%"));
+        this.playbackVolumeToast.show();
+    }
+
+    private void switchTrackBySwipe(boolean next) {
+        if (this.controller == null || this.controller.getMediaItemCount() == 0) {
+            this.toast("No song is playing");
+            return;
+        }
+        if (next) {
+            if (this.controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) && this.controller.getNextMediaItemIndex() != -1) {
+                this.controller.seekToNextMediaItem();
+                this.controller.play();
+                this.updatePlayButton();
+                this.updateProgress();
+                this.savePlaybackState();
+            } else {
+                this.toast("End of queue");
+            }
+            return;
+        }
+        if (this.controller.getCurrentPosition() > 3000L && this.controller.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+            this.controller.seekTo(0L);
+        } else if (this.controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+            this.controller.seekToPreviousMediaItem();
+        } else if (this.controller.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+            this.controller.seekTo(0L);
+        }
+        this.updateProgress();
+        this.savePlaybackState();
+    }
+
     private void toast(String message) {
         Toast.makeText((Context)this, (CharSequence)message, (int)0).show();
     }
 
     protected void onDestroy() {
         this.activityDestroyed = true;
+        this.cancelPlaybackGestures();
+        if (this.playbackVolumeToast != null) {
+            this.playbackVolumeToast.cancel();
+            this.playbackVolumeToast = null;
+        }
+        if (this.nowTitle != null) {
+            this.nowTitle.setMarqueeEnabled(false);
+        }
         if (activityRef.get() == this) {
             activityRef.clear();
         }
