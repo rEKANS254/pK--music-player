@@ -40,6 +40,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
@@ -223,10 +224,6 @@ extends Activity {
     private boolean pendingDetailPlayActions = false;
     private String pendingDetailGroupMode = "";
     private final ArrayList<String> pendingDetailIds = new ArrayList();
-    private LinearLayout miniPlayer;
-    private TextView miniTitle;
-    private TextView miniArtist;
-    private ImageView miniPlayButton;
     private LinearLayout playerScreen;
     private View playerRoot;
     private boolean showingPlayerScreen = false;
@@ -376,7 +373,6 @@ extends Activity {
         public void onMediaItemTransition(MediaItem mediaItem, int reason) {
             MainActivity.this.updateNowPlaying(mediaItem);
             MainActivity.this.chooseQuoteForCurrentSong(mediaItem);
-            MainActivity.this.updateMiniPlayer(mediaItem);
             MainActivity.this.updateFavouriteButton();
             MainActivity.this.refreshSongHighlights();
             String playedId = MainActivity.this.currentMediaId();
@@ -391,7 +387,6 @@ extends Activity {
                 MainActivity.this.ensureAudioEffects();
             }
             MainActivity.this.updatePlayButton();
-            MainActivity.this.updateMiniPlayer();
             MainActivity.this.updateFavouriteButton();
             MainActivity.this.updateTitleMarquee();
         }
@@ -436,25 +431,28 @@ extends Activity {
     private static final String LEGACY_SIGNATURE_KEY_V1 = "library_signature_v1";
     private static final String LEGACY_SIGNATURE_KEY_V2 = "library_signature_v2";
     private final Handler artworkHandler = new Handler(Looper.getMainLooper());
-    private static final int MAX_ARTWORK_BYTES = 0x100000;
-    private static final int MAX_DECODED_DIMENSION = 512;
-    private static final String ALBUM_ART_BASE_URI = "content://media/external/audio/albumart";
+    private static final int MAX_ARTWORK_BYTES = 0x800000;
+    private static final int MAX_ARTWORK_THUMBNAIL_SIZE = 512;
+    private static final int MAX_DECODED_DIMENSION = 768;
+    private static final long ARTWORK_RETRY_AFTER_MS = 30000L;
+    private static final int ARTWORK_CACHE_BYTES = 0x800000;
+    private static final int ROW_ARTWORK_CACHE_BYTES = 0x200000;
     private volatile int artworkGeneration = 0;
     private volatile int artworkCacheGeneration = 0;
     private String displayedArtworkKey = "";
-    private final LruCache<String, Bitmap> artworkBitmapCache = new LruCache<String, Bitmap>(0x400000){
+    private final LruCache<String, Bitmap> artworkBitmapCache = new LruCache<String, Bitmap>(ARTWORK_CACHE_BYTES){
 
         protected int sizeOf(String key, Bitmap value) {
             return value.getByteCount();
         }
     };
-    private final LruCache<String, Bitmap> rowArtworkCache = new LruCache<String, Bitmap>(0x200000){
+    private final LruCache<String, Bitmap> rowArtworkCache = new LruCache<String, Bitmap>(ROW_ARTWORK_CACHE_BYTES){
 
         protected int sizeOf(String key, Bitmap value) {
             return value.getByteCount();
         }
     };
-    private final ConcurrentHashMap<String, Boolean> artworkUnavailable = new ConcurrentHashMap();
+    private final ConcurrentHashMap<String, Long> artworkUnavailable = new ConcurrentHashMap();
     private final ExecutorService artworkExecutor = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "PK-Artwork-Loader");
         thread.setPriority(1);
@@ -467,6 +465,28 @@ extends Activity {
         }
         int marker = key.indexOf("|path=");
         return marker >= 0 ? key.substring(0, marker) : key;
+    }
+
+    private boolean isArtworkMarkedUnavailable(String key) {
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        Long markedAt = (Long)this.artworkUnavailable.get(key);
+        if (markedAt == null) {
+            return false;
+        }
+        if (SystemClock.uptimeMillis() - markedAt.longValue() < ARTWORK_RETRY_AFTER_MS) {
+            return true;
+        }
+        this.artworkUnavailable.remove(key);
+        return false;
+    }
+
+    private void markArtworkUnavailable(String key) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        this.artworkUnavailable.put(key, Long.valueOf(SystemClock.uptimeMillis()));
     }
 
     private static boolean sameMediaIdentity(String left, String right) {
@@ -579,109 +599,6 @@ extends Activity {
         super.onSaveInstanceState(outState);
     }
 
-    private LinearLayout createMiniPlayer() {
-        LinearLayout panel = new LinearLayout((Context)this);
-        panel.setOrientation(0);
-        panel.setGravity(16);
-        panel.setPadding(this.dp(12), this.dp(8), this.dp(10), this.dp(8));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(this.SURFACE);
-        background.setCornerRadius((float)this.dp(14));
-        background.setStroke(this.dp(1), this.RED);
-        panel.setBackground((Drawable)background);
-        panel.setVisibility(8);
-        panel.setClickable(true);
-        panel.setFocusable(true);
-        panel.setContentDescription((CharSequence)"Open full music player");
-        LinearLayout labels = new LinearLayout((Context)this);
-        labels.setOrientation(1);
-        this.miniTitle = new TextView((Context)this);
-        this.miniTitle.setTextColor(this.WHITE);
-        this.miniTitle.setTextSize(14.0f);
-        this.miniTitle.setTypeface(Typeface.DEFAULT, 1);
-        this.miniTitle.setMaxLines(1);
-        this.miniTitle.setEllipsize(TextUtils.TruncateAt.END);
-        this.miniArtist = new TextView((Context)this);
-        this.miniArtist.setTextColor(this.SECONDARY);
-        this.miniArtist.setTextSize(12.0f);
-        this.miniArtist.setMaxLines(1);
-        this.miniArtist.setEllipsize(TextUtils.TruncateAt.END);
-        labels.addView((View)this.miniTitle);
-        labels.addView((View)this.miniArtist);
-        panel.addView((View)labels, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        this.miniPlayButton = new ImageView((Context)this);
-        this.miniPlayButton.setImageResource(R.drawable.ic_pk_play);
-        this.miniPlayButton.setImageTintList(ColorStateList.valueOf((int)this.WHITE));
-        this.miniPlayButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        this.miniPlayButton.setContentDescription((CharSequence)"Play");
-        this.miniPlayButton.setPadding(this.dp(10), this.dp(10), this.dp(10), this.dp(10));
-        panel.addView((View)this.miniPlayButton, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(48), this.dp(48)));
-        panel.setOnClickListener(v -> {
-            if (this.controller != null && this.controller.getCurrentMediaItem() != null) {
-                this.showPlayerScreen();
-            }
-        });
-        this.miniPlayButton.setOnClickListener(v -> {
-            if (this.controller == null) {
-                this.toast("Audio player is still connecting. Try again.");
-                return;
-            }
-            if (this.controller.getCurrentMediaItem() == null) {
-                this.toast("Choose a song from your library first.");
-                return;
-            }
-            if (this.controller.isPlaying()) {
-                this.controller.pause();
-            } else {
-                if (this.controller.getPlaybackState() == 4) {
-                    this.controller.seekTo(0L);
-                } else if (this.controller.getPlaybackState() == 1) {
-                    this.controller.prepare();
-                }
-                this.controller.play();
-            }
-            this.updatePlayButton();
-        });
-        return panel;
-    }
-
-    private void updateMiniPlayButton() {
-        if (this.miniPlayButton == null) {
-            return;
-        }
-        boolean playing = this.controller != null && this.controller.getPlayWhenReady();
-        this.miniPlayButton.setImageResource(playing ? R.drawable.ic_pk_pause : R.drawable.ic_pk_play);
-        this.miniPlayButton.setImageTintList(ColorStateList.valueOf((int)this.WHITE));
-        this.miniPlayButton.setContentDescription((CharSequence)(playing ? "Pause" : "Play"));
-    }
-
-    private void updateMiniPlayer() {
-        this.updateMiniPlayer(null);
-    }
-
-    private void updateMiniPlayer(MediaItem preferredItem) {
-        MediaItem item;
-        if (this.miniPlayer == null) {
-            return;
-        }
-        if (this.showingPlayerScreen) {
-            this.miniPlayer.setVisibility(8);
-            this.updateMiniPlayButton();
-            return;
-        }
-        item = preferredItem != null ? preferredItem : (this.controller == null ? null : this.controller.getCurrentMediaItem());
-        if (item == null) {
-            this.miniPlayer.setVisibility(8);
-            this.updateMiniPlayButton();
-            return;
-        }
-        MediaMetadata metadata = item.mediaMetadata;
-        this.miniTitle.setText(metadata.title != null ? metadata.title : "Unknown title");
-        this.miniArtist.setText(metadata.artist != null ? metadata.artist : "Unknown artist");
-        this.miniPlayer.setVisibility(0);
-        this.updateMiniPlayButton();
-    }
-
     private void showLibraryScreen() {
         this.showingPlayerScreen = false;
         View target = this.lastLibraryScreen != null ? this.lastLibraryScreen : this.homeScreen;
@@ -725,11 +642,6 @@ extends Activity {
             this.bottomNav.setVisibility(playerVisible ? 8 : 0);
         }
         this.updateBottomNavState();
-        if (playerVisible && this.miniPlayer != null) {
-            this.miniPlayer.setVisibility(8);
-        } else {
-            this.updateMiniPlayer();
-        }
         this.updateTitleMarquee();
     }
 
@@ -965,7 +877,6 @@ extends Activity {
         scrollView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
             this.savedScrollY = scrollY;
         });
-        this.miniPlayer = this.createMiniPlayer();
         LinearLayout nowPanel = new LinearLayout((Context)this);
         nowPanel.setOrientation(1);
         nowPanel.setPadding(this.dp(4), this.dp(6), this.dp(4), this.dp(8));
@@ -1337,7 +1248,6 @@ extends Activity {
         appRoot.setOrientation(1);
         appRoot.setBackgroundColor(this.BLACK);
         appRoot.addView((View)this.screenContainer, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, 0, 1.0f));
-        appRoot.addView((View)this.miniPlayer, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, this.dp(76)));
         appRoot.addView((View)this.bottomNav, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, this.dp(66)));
         this.setContentView((View)appRoot);
         this.playerScreen.getViewTreeObserver().addOnPreDrawListener((ViewTreeObserver.OnPreDrawListener)new PlayerSizer(this.playerRoot, (View)artworkFrame, (View)artCard, this.nowTitle, this.nowArtist, this.artworkFallback, this.vinylDisc, controls, previousButton, this.playButton, nextButton, this.shuffleButton, this.repeatButton, coverParams, sideControl, mainControl, modeControl, repeatControl, controlParams));
@@ -1974,7 +1884,6 @@ extends Activity {
 
     private void refreshPlayerViews() {
         this.updateNowPlaying();
-        this.updateMiniPlayer();
         this.updatePlayButton();
         this.updateFavouriteButton();
         this.updateProgress();
@@ -3992,7 +3901,6 @@ extends Activity {
         }
         this.pendingPlaybackRestore = false;
         this.updateNowPlaying();
-        this.updateMiniPlayer();
         this.renderSongRows();
         Log.d((String)TAG, (String)("Restored playback queue with " + items.size() + " songs"));
     }
@@ -4489,11 +4397,10 @@ extends Activity {
         view.setTag((Object)context.key);
         Bitmap cached = (Bitmap)this.rowArtworkCache.get(context.key);
         if (cached != null) {
-            view.setImageBitmap(cached);
-            view.setImageTintList(null);
+            this.applyRowArtwork(view, cached);
             return;
         }
-        if (this.artworkUnavailable.containsKey(context.key)) {
+        if (this.isArtworkMarkedUnavailable(context.key)) {
             return;
         }
         ArtworkContext request = context;
@@ -4513,8 +4420,7 @@ extends Activity {
                         return;
                     }
                     if (result != null) {
-                        view.setImageBitmap(result);
-                        view.setImageTintList(null);
+                        this.applyRowArtwork(view, result);
                     }
                 });
             });
@@ -4522,6 +4428,26 @@ extends Activity {
         catch (RejectedExecutionException rejectedExecutionException) {
             // empty catch block
         }
+    }
+
+    private void applyRowArtwork(ImageView view, Bitmap bitmap) {
+        if (view == null || !this.isValidArtworkBitmap(bitmap)) {
+            return;
+        }
+        view.setPadding(0, 0, 0, 0);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        GradientDrawable tile = new GradientDrawable();
+        tile.setColor(Color.rgb((int)26, (int)26, (int)32));
+        tile.setCornerRadius((float)this.dp(10));
+        view.setBackground((Drawable)tile);
+        view.setImageTintList(null);
+        view.setClipToOutline(true);
+        view.setOutlineProvider(new ViewOutlineProvider(){
+            public void getOutline(View target, Outline outline) {
+                outline.setRoundRect(0, 0, target.getWidth(), target.getHeight(), (float)MainActivity.this.dp(10));
+            }
+        });
+        view.setImageBitmap(bitmap);
     }
 
     private void addSongRow(SongInfo info, int collectionIndex) {
@@ -4653,7 +4579,6 @@ extends Activity {
         this.controller.prepare();
         this.controller.play();
         this.updateNowPlaying(queue.get(0));
-        this.updateMiniPlayer(queue.get(0));
         this.savePlaybackState();
         this.showPlayerScreen();
     }
@@ -4703,7 +4628,6 @@ extends Activity {
         this.pendingPlaybackRestore = false;
         this.savePlaybackState();
         this.updateNowPlaying();
-        this.updateMiniPlayer();
     }
 
     /*
@@ -4742,7 +4666,6 @@ extends Activity {
         this.pendingPlaybackRestore = false;
         this.savePlaybackState();
         this.updateNowPlaying(items.isEmpty() ? null : items.get(0));
-        this.updateMiniPlayer(items.isEmpty() ? null : items.get(0));
         this.renderSongRows();
     }
 
@@ -4972,7 +4895,7 @@ extends Activity {
         if (this.isValidArtworkBitmap(cached)) {
             return cached;
         }
-        if (this.artworkUnavailable.containsKey(request.key)) {
+        if (this.isArtworkMarkedUnavailable(request.key)) {
             return null;
         }
         long albumId = request.albumId;
@@ -5007,7 +4930,7 @@ extends Activity {
             return bitmap;
         }
         if (cacheGeneration == this.artworkCacheGeneration) {
-            this.artworkUnavailable.put(request.key, Boolean.TRUE);
+            this.markArtworkUnavailable(request.key);
         }
         return null;
     }
@@ -5019,17 +4942,28 @@ extends Activity {
         if (mediaUri == null) {
             return null;
         }
+        byte[] picture = this.retrieveEmbeddedPicture(mediaUri);
+        if (picture == null) {
+            picture = this.retrieveEmbeddedPictureFromDescriptor(mediaUri);
+        }
+        if (picture != null && picture.length > 0 && picture.length <= MAX_ARTWORK_BYTES) {
+            return picture;
+        }
+        if (picture != null && picture.length > MAX_ARTWORK_BYTES) {
+            Log.d((String)TAG, (String)("Embedded artwork too large: " + picture.length + " bytes"));
+        }
+        return null;
+    }
+
+    private byte[] retrieveEmbeddedPicture(Uri mediaUri) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource((Context)this, mediaUri);
-            byte[] picture = retriever.getEmbeddedPicture();
-            if (picture != null && picture.length > 0 && picture.length <= 0x100000) {
-                byte[] byArray = picture;
-                return byArray;
-            }
+            return retriever.getEmbeddedPicture();
         }
         catch (Exception | OutOfMemoryError e) {
             Log.d((String)TAG, (String)("No usable embedded artwork: " + e.getMessage()));
+            return null;
         }
         finally {
             if (Build.VERSION.SDK_INT >= 24) {
@@ -5039,13 +4973,43 @@ extends Activity {
                 catch (Exception exception) {}
             }
         }
-        return null;
+    }
+
+    private byte[] retrieveEmbeddedPictureFromDescriptor(Uri mediaUri) {
+        ParcelFileDescriptor descriptor = null;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        byte[] picture = null;
+        try {
+            descriptor = this.getContentResolver().openFileDescriptor(mediaUri, "r");
+            if (descriptor == null) {
+                return null;
+            }
+            retriever.setDataSource(descriptor.getFileDescriptor());
+            picture = retriever.getEmbeddedPicture();
+        }
+        catch (Exception | OutOfMemoryError e) {
+            Log.d((String)TAG, (String)("Descriptor artwork read failed: " + e.getMessage()));
+            picture = null;
+        }
+        finally {
+            try {
+                retriever.release();
+            }
+            catch (Exception exception) {}
+            if (descriptor != null) {
+                try {
+                    descriptor.close();
+                }
+                catch (Exception exception) {}
+            }
+        }
+        return picture;
     }
 
     private Bitmap readMediaStoreArtworkBitmap(Uri mediaUri, long albumId, String album, String artist) {
         if (Build.VERSION.SDK_INT >= 29 && this.isMediaStoreAudioUri(mediaUri)) {
             try {
-                Bitmap thumbnail = this.getContentResolver().loadThumbnail(mediaUri, new Size(512, 512), null);
+                Bitmap thumbnail = this.getContentResolver().loadThumbnail(mediaUri, new Size(MAX_ARTWORK_THUMBNAIL_SIZE, MAX_ARTWORK_THUMBNAIL_SIZE), null);
                 if (this.isValidArtworkBitmap(thumbnail)) {
                     return thumbnail;
                 }
@@ -5054,31 +5018,37 @@ extends Activity {
                 Log.d((String)TAG, (String)("MediaStore item artwork unavailable: " + e.getMessage()));
             }
         }
-        if (!this.albumMatches(albumId, album, artist)) {
+        String volume = MainActivity.mediaVolume(mediaUri);
+        if (!this.albumMatches(volume, albumId, album, artist)) {
             return null;
         }
-        if (Build.VERSION.SDK_INT >= 33 && this.checkSelfPermission("android.permission.READ_MEDIA_IMAGES") != 0) {
-            return null;
-        }
-        Uri artUri = ContentUris.withAppendedId((Uri)Uri.parse((String)ALBUM_ART_BASE_URI), (long)albumId);
+        Uri artUri = ContentUris.withAppendedId((Uri)Uri.parse((String)("content://media/" + volume + "/audio/albumart")), (long)albumId);
         return this.decodeArtwork(this.readArtworkBytes(artUri));
     }
 
-    /*
-     * Enabled aggressive block sorting
-     * Enabled unnecessary exception pruning
-     * Enabled aggressive exception aggregation
-     */
-    private boolean albumMatches(long albumId, String album, String artist) {
+    private static String mediaVolume(Uri mediaUri) {
+        if (mediaUri == null) {
+            return "external";
+        }
+        List<String> segments = mediaUri.getPathSegments();
+        if (segments.size() >= 2 && "audio".equals(segments.get(1))) {
+            String volume = segments.get(0);
+            if (volume != null && !volume.isEmpty()) {
+                return volume;
+            }
+        }
+        return "external";
+    }
+
+    private boolean albumMatches(String volume, long albumId, String album, String artist) {
         if (albumId <= 0L) {
             return false;
         }
-        Uri albumUri = ContentUris.withAppendedId((Uri)MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, (long)albumId);
+        Uri albumUri = ContentUris.withAppendedId((Uri)MediaStore.Audio.Albums.getContentUri((String)volume), (long)albumId);
         String[] projection = new String[]{"album", "artist"};
         try (Cursor cursor = this.getContentResolver().query(albumUri, projection, null, null, null);){
             if (cursor == null || !cursor.moveToFirst()) {
-                boolean bl = false;
-                return bl;
+                return false;
             }
             int albumCol = cursor.getColumnIndex("album");
             int artistCol = cursor.getColumnIndex("artist");
@@ -5087,15 +5057,12 @@ extends Activity {
             String wantedAlbum = MainActivity.artworkText(album);
             String wantedArtist = MainActivity.artworkText(artist);
             if (!wantedAlbum.isEmpty() && !wantedAlbum.equalsIgnoreCase(MainActivity.artworkText(storedAlbum))) {
-                boolean bl = false;
-                return bl;
+                return false;
             }
             if (!wantedArtist.isEmpty() && !wantedArtist.equalsIgnoreCase(MainActivity.artworkText(storedArtist))) {
-                boolean bl = false;
-                return bl;
+                return false;
             }
-            boolean bl = true;
-            return bl;
+            return true;
         }
         catch (Exception e) {
             Log.d((String)TAG, (String)("Could not validate album artwork owner: " + e.getMessage()));
@@ -5125,7 +5092,7 @@ extends Activity {
             byte[] buffer = new byte[8192];
             int total = 0;
             while ((read = input.read(buffer)) != -1) {
-                if (total + read > 0x100000) {
+                if (total + read > MAX_ARTWORK_BYTES) {
                     byte[] byArray = null;
                     return byArray;
                 }
@@ -5166,7 +5133,7 @@ extends Activity {
                 return null;
             }
             int sample = 1;
-            while (Math.max(bounds.outWidth, bounds.outHeight) / sample > 512) {
+            while (Math.max(bounds.outWidth, bounds.outHeight) / sample > MAX_DECODED_DIMENSION) {
                 sample *= 2;
             }
             BitmapFactory.Options options = new BitmapFactory.Options();
@@ -5271,7 +5238,7 @@ extends Activity {
             this.applyArtworkToView(this.albumArtwork, this.artworkFallback, cached);
             return;
         }
-        if (this.artworkUnavailable.containsKey(context.key)) {
+        if (this.isArtworkMarkedUnavailable(context.key)) {
             this.applyArtworkToView(this.albumArtwork, this.artworkFallback, null);
             return;
         }
@@ -5350,7 +5317,6 @@ extends Activity {
             this.playButton.setImageTintList(ColorStateList.valueOf((int)this.WHITE));
             this.playButton.setContentDescription((CharSequence)(playing ? "Pause" : "Play"));
         }
-        this.updateMiniPlayButton();
     }
 
     private void updateProgress() {
