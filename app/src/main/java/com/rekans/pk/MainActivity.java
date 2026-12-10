@@ -3,6 +3,9 @@
  */
 package com.rekans.pk;
 
+import android.animation.ValueAnimator;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Notification;
@@ -65,6 +68,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -199,6 +203,13 @@ extends Activity {
     private LinearLayout homeRecentList;
     private LinearLayout homeFavouritesList;
     private LinearLayout homePlaylistsList;
+    private TextView homeGreetingText;
+    private EditText homeSearchInput;
+    private LinearLayout homeFilterRow;
+    private HorizontalScrollView homeRecentScroll;
+    private LinearLayout homeQuickPicksList;
+    private String homeFilter = "All";
+    private boolean syncingSearchText = false;
     private LinearLayout browseCategoryList;
     private LinearLayout playlistsRootList;
     private LinearLayout favouritesRootList;
@@ -378,6 +389,7 @@ extends Activity {
             MainActivity.this.updateFavouriteButton();
             MainActivity.this.updateNowPlaying();
             MainActivity.this.updateTitleMarquee();
+            MainActivity.this.refreshSongHighlights();
         }
 
         public void onPlaybackStateChanged(int playbackState) {
@@ -846,9 +858,18 @@ extends Activity {
             }
 
             public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (MainActivity.this.syncingSearchText) return;
                 MainActivity.this.savedSearchQuery = text.toString();
+                if (MainActivity.this.homeSearchInput != null && !MainActivity.this.homeSearchInput.getText().toString().equals(text.toString())) {
+                    MainActivity.this.syncingSearchText = true;
+                    MainActivity.this.homeSearchInput.setText((CharSequence)text.toString());
+                    MainActivity.this.homeSearchInput.setSelection(MainActivity.this.homeSearchInput.getText().length());
+                    MainActivity.this.syncingSearchText = false;
+                }
                 MainActivity.this.handler.removeCallbacks(MainActivity.this.searchRenderRunnable);
                 MainActivity.this.handler.postDelayed(MainActivity.this.searchRenderRunnable, 140L);
+                MainActivity.this.refreshHomeQuickPicks();
+                MainActivity.this.updateHomeCount();
             }
 
             public void afterTextChanged(Editable text) {
@@ -1446,9 +1467,184 @@ extends Activity {
         }
     }
 
+    private String greetingText() {
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        if (hour < 12) return "Good morning";
+        if (hour < 17) return "Good afternoon";
+        return "Good evening";
+    }
+
+    private void addHomeHeader(LinearLayout content) {
+        LinearLayout header = new LinearLayout((Context)this);
+        header.setOrientation(0);
+        header.setGravity(16);
+
+        LinearLayout brand = new LinearLayout((Context)this);
+        brand.setOrientation(0);
+        brand.setGravity(16);
+        TextView p = this.bodyText("p", 30, true);
+        p.setTextColor(this.SKY_BLUE);
+        TextView k = this.bodyText("k", 30, true);
+        k.setTextColor(this.RED);
+        brand.addView((View)p);
+        brand.addView((View)k);
+        this.homeLogoP = p;
+        this.homeLogoK = k;
+        this.homeCaret = new TextView((Context)this);
+        this.homeCaret.setText((CharSequence)"|");
+        this.homeCaret.setTextColor(this.RED);
+        this.homeCaret.setTextSize(26.0f);
+        this.homeCaret.setTypeface(Typeface.DEFAULT, 1);
+        this.homeCaret.setMinWidth(this.dp(4));
+        this.homeCaret.setPadding(this.dp(2), 0, 0, 0);
+        this.homeCaret.setVisibility(4);
+        brand.addView((View)this.homeCaret);
+
+        TextView name = this.bodyText("  PK Music", 16, true);
+        name.setTextColor(this.WHITE);
+        brand.addView((View)name);
+
+        View spacer = new View((Context)this);
+        TextView recent = this.actionText("History", v -> this.showRecentScreen());
+        recent.setTextSize(13.0f);
+        TextView settings = this.actionText("Settings", v -> this.showSettings());
+        settings.setTextSize(13.0f);
+
+        header.addView((View)brand, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-2, -2));
+        header.addView((View)spacer, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, 1, 1.0f));
+        header.addView((View)recent, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(44), this.dp(44)));
+        header.addView((View)settings, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(44), this.dp(44)));
+        content.addView((View)header);
+    }
+
+    private TextView makeFilterChip(String label) {
+        TextView chip = new TextView((Context)this);
+        chip.setText((CharSequence)label);
+        chip.setTextSize(13.0f);
+        chip.setTypeface(Typeface.DEFAULT, 1);
+        chip.setPadding(this.dp(14), this.dp(8), this.dp(14), this.dp(8));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setTag((Object)label);
+        chip.setOnClickListener(v -> {
+            this.homeFilter = label;
+            this.updateFilterChipStyles();
+            this.handleHomeFilterSelection(label);
+        });
+        return chip;
+    }
+
+    private void updateFilterChipStyles() {
+        if (this.homeFilterRow == null) return;
+        for (int i = 0; i < this.homeFilterRow.getChildCount(); i++) {
+            View child = this.homeFilterRow.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView chip = (TextView)child;
+            boolean active = this.homeFilter.equals(chip.getTag());
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius((float)this.dp(20));
+            bg.setColor(active ? this.RED : this.SURFACE);
+            bg.setStroke(this.dp(1), active ? this.RED : Color.rgb((int)65, (int)65, (int)75));
+            chip.setBackground((Drawable)bg);
+            chip.setTextColor(active ? -1 : this.SECONDARY);
+        }
+    }
+
+    private void handleHomeFilterSelection(String filter) {
+        // "All" and "Songs" keep the Home quick-picks view; Albums/Artists go to real views.
+        if ("Albums".equals(filter)) {
+            this.showAlbumList();
+            return;
+        }
+        if ("Artists".equals(filter)) {
+            this.showArtistList();
+            return;
+        }
+        this.refreshHomeQuickPicks();
+    }
+
+    private void refreshHomeQuickPicks() {
+        if (this.homeQuickPicksList == null) return;
+        this.stopEqualizerAnimationsInList(this.homeQuickPicksList);
+        this.homeQuickPicksList.removeAllViews();
+        String q = this.homeSearchInput == null ? "" : this.homeSearchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
+        ArrayList<SongInfo> picks = new ArrayList<SongInfo>();
+        for (SongInfo info : this.songInfo) {
+            if (q.isEmpty() || info.titleLower.contains(q) || info.artistLower.contains(q) || info.albumLower.contains(q)) {
+                picks.add(info);
+            }
+            if (picks.size() >= 25) break;
+        }
+        if (picks.isEmpty()) {
+            TextView empty = this.bodyText(q.isEmpty() ? "No songs in your library yet." : "No songs match your search.", 13, false);
+            empty.setTextColor(this.SECONDARY);
+            empty.setPadding(0, this.dp(8), 0, this.dp(8));
+            this.homeQuickPicksList.addView((View)empty);
+            return;
+        }
+        for (int i = 0; i < picks.size(); i++) {
+            this.addSongRow(this.homeQuickPicksList, picks.get(i), i, picks, this.baseQueueSource);
+        }
+    }
+
     private void buildHomeScreen() {
         LinearLayout content = this.newContentColumn();
-        this.addHeader(content, "PK MUSIC PLAYER");
+        this.addHomeHeader(content);
+
+        this.homeGreetingText = this.bodyText(this.greetingText(), 28, true);
+        this.homeGreetingText.setPadding(0, this.dp(10), 0, 0);
+        content.addView((View)this.homeGreetingText);
+        this.homeCountText = this.bodyText("0 songs in your library", 13, false);
+        this.homeCountText.setTextColor(this.SECONDARY);
+        content.addView((View)this.homeCountText);
+
+        this.homeSearchInput = new EditText((Context)this);
+        this.homeSearchInput.setSingleLine(true);
+        this.homeSearchInput.setTextColor(this.WHITE);
+        this.homeSearchInput.setHintTextColor(this.SECONDARY);
+        this.homeSearchInput.setHint((CharSequence)"Search songs, artists, albums");
+        this.homeSearchInput.setTextSize(15.0f);
+        this.homeSearchInput.setPadding(this.dp(14), this.dp(10), this.dp(14), this.dp(10));
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setColor(this.SURFACE);
+        searchBg.setCornerRadius((float)this.dp(16));
+        searchBg.setStroke(this.dp(1), Color.rgb((int)65, (int)65, (int)75));
+        this.homeSearchInput.setBackground((Drawable)searchBg);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
+        searchLp.topMargin = this.dp(14);
+        content.addView((View)this.homeSearchInput, (ViewGroup.LayoutParams)searchLp);
+        this.homeSearchInput.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (MainActivity.this.syncingSearchText) return;
+                MainActivity.this.savedSearchQuery = s.toString();
+                if (MainActivity.this.searchInput != null && !MainActivity.this.searchInput.getText().toString().equals(s.toString())) {
+                    MainActivity.this.syncingSearchText = true;
+                    MainActivity.this.searchInput.setText((CharSequence)s.toString());
+                    MainActivity.this.searchInput.setSelection(MainActivity.this.searchInput.getText().length());
+                    MainActivity.this.syncingSearchText = false;
+                }
+                MainActivity.this.handler.removeCallbacks(MainActivity.this.searchRenderRunnable);
+                MainActivity.this.handler.postDelayed(MainActivity.this.searchRenderRunnable, 140L);
+                MainActivity.this.refreshHomeQuickPicks();
+                MainActivity.this.updateHomeCount();
+            }
+            public void afterTextChanged(Editable s) { }
+        });
+
+        this.homeFilterRow = new LinearLayout((Context)this);
+        this.homeFilterRow.setOrientation(0);
+        this.homeFilterRow.setPadding(0, this.dp(12), 0, 0);
+        String[] filters = new String[]{"All", "Songs", "Albums", "Artists"};
+        for (String f : filters) {
+            TextView chip = this.makeFilterChip(f);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+            clp.rightMargin = this.dp(8);
+            this.homeFilterRow.addView((View)chip, (ViewGroup.LayoutParams)clp);
+        }
+        content.addView((View)this.homeFilterRow);
+        this.updateFilterChipStyles();
+
         this.homeNowPlaying = new LinearLayout((Context)this);
         this.homeNowPlaying.setOrientation(0);
         this.homeNowPlaying.setGravity(16);
@@ -1485,52 +1681,36 @@ extends Activity {
         this.homeNowPlaying.addView((View)this.homeNowIcon, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(40), this.dp(40)));
         this.homeNowPlaying.addView((View)nowLabels, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
         LinearLayout.LayoutParams nowParams = new LinearLayout.LayoutParams(-1, -2);
-        nowParams.topMargin = this.dp(6);
+        nowParams.topMargin = this.dp(14);
         content.addView((View)this.homeNowPlaying, (ViewGroup.LayoutParams)nowParams);
-        content.addView((View)this.bodyText("Your Music", 24, true));
-        this.homeCountText = this.bodyText("0 songs", 13, false);
-        this.homeCountText.setTextColor(this.SECONDARY);
-        content.addView((View)this.homeCountText);
-        LinearLayout cards = new LinearLayout((Context)this);
-        cards.setOrientation(1);
-        LinearLayout rowOne = new LinearLayout((Context)this);
-        rowOne.setOrientation(0);
-        LinearLayout rowTwo = new LinearLayout((Context)this);
-        rowTwo.setOrientation(0);
-        LinearLayout songsCard = this.makeCard(R.drawable.ic_pk_songs, "Songs", "All tracks", v -> this.showSongsScreen());
-        LinearLayout foldersCard = this.makeCard(R.drawable.ic_pk_folders, "Folders", "From your device", v -> this.browseFolders());
-        LinearLayout artistsCard = this.makeCard(R.drawable.ic_pk_artists, "Artists", "Browse by artist", v -> this.showArtistList());
-        LinearLayout albumsCard = this.makeCard(R.drawable.ic_pk_albums, "Albums", "Browse by album", v -> this.showAlbumList());
-        rowOne.addView((View)songsCard, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        rowOne.addView((View)foldersCard, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        rowTwo.addView((View)artistsCard, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        rowTwo.addView((View)albumsCard, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        rowOne.setPadding(0, this.dp(10), this.dp(5), 0);
-        rowTwo.setPadding(0, this.dp(5), this.dp(5), 0);
-        cards.addView((View)rowOne);
-        cards.addView((View)rowTwo);
-        content.addView((View)cards);
+
         LinearLayout recentHeader = new LinearLayout((Context)this);
         recentHeader.setOrientation(0);
         recentHeader.setGravity(16);
-        recentHeader.addView((View)this.sectionTitle("RECENTLY PLAYED"), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
+        recentHeader.addView((View)this.sectionTitle("JUMP BACK IN"), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
         recentHeader.addView((View)this.actionText("See All", v -> this.showRecentScreen()));
         content.addView((View)recentHeader);
         this.homeRecentList = new LinearLayout((Context)this);
-        this.homeRecentList.setOrientation(1);
-        content.addView((View)this.homeRecentList);
-        content.addView((View)this.sectionTitle("SHORTCUTS"));
-        LinearLayout shortcuts = new LinearLayout((Context)this);
-        shortcuts.setOrientation(0);
-        shortcuts.setPadding(0, this.dp(10), this.dp(5), 0);
+        this.homeRecentList.setOrientation(0);
+        this.homeRecentScroll = new HorizontalScrollView((Context)this);
+        this.homeRecentScroll.setHorizontalScrollBarEnabled(false);
+        this.homeRecentScroll.addView((View)this.homeRecentList, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-2, -2));
+        content.addView((View)this.homeRecentScroll);
+
+        LinearLayout quickHeader = new LinearLayout((Context)this);
+        quickHeader.setOrientation(0);
+        quickHeader.setGravity(16);
+        quickHeader.addView((View)this.sectionTitle("QUICK PICKS"), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
+        quickHeader.addView((View)this.actionText("All songs", v -> this.showSongsScreen()));
+        content.addView((View)quickHeader);
+        this.homeQuickPicksList = new LinearLayout((Context)this);
+        this.homeQuickPicksList.setOrientation(1);
+        content.addView((View)this.homeQuickPicksList);
+
+        // Keep legacy shortcut containers non-null for existing code paths.
         this.homeFavouritesList = new LinearLayout((Context)this);
-        this.homeFavouritesList.setOrientation(1);
-        shortcuts.addView((View)this.homeFavouritesList, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
         this.homePlaylistsList = new LinearLayout((Context)this);
-        this.homePlaylistsList.setOrientation(1);
-        this.homePlaylistsList.setPadding(this.dp(5), 0, 0, 0);
-        shortcuts.addView((View)this.homePlaylistsList, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        content.addView((View)shortcuts);
+
         this.homeScreen = this.wrapContent(content);
     }
 
@@ -1624,10 +1804,40 @@ extends Activity {
         nav.setBackgroundColor(this.SURFACE);
         nav.setPadding(0, this.dp(4), 0, this.dp(4));
         this.addNavItem(nav, "\u2302", "Home", this.homeScreen);
-        this.addNavItem(nav, "\u25a6", "Browse", this.browseScreen);
-        this.addNavItem(nav, "\u266b", "Playlists", this.playlistsScreen);
+        this.addNavSearchItem(nav);
+        this.addNavItem(nav, "\u266b", "Library", this.libraryScreen);
         this.addNavItem(nav, "\u2699", "Settings", this.settingsScreen);
         return nav;
+    }
+
+    private void addNavSearchItem(LinearLayout nav) {
+        LinearLayout item = new LinearLayout((Context)this);
+        item.setOrientation(1);
+        item.setGravity(17);
+        item.setTag((Object)"nav_search");
+        item.setClickable(true);
+        item.setFocusable(true);
+        TextView iconView = this.bodyText("\u2315", 20, true);
+        iconView.setGravity(17);
+        TextView labelView = new TextView((Context)this);
+        labelView.setText((CharSequence)"Search");
+        labelView.setTextSize(11.0f);
+        labelView.setTextColor(this.SECONDARY);
+        labelView.setGravity(17);
+        item.addView((View)iconView);
+        item.addView((View)labelView);
+        item.setOnClickListener(v -> this.showSearchScreen());
+        nav.addView((View)item, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -1, 1.0f));
+    }
+
+    private void showSearchScreen() {
+        this.showingPlayerScreen = false;
+        this.searchVisible = true;
+        this.showScreen(this.libraryScreen);
+        if (this.searchInput != null) {
+            this.searchInput.setVisibility(0);
+            this.searchInput.requestFocus();
+        }
     }
 
     private void addNavItem(LinearLayout nav, String icon, String label, View destination) {
@@ -1659,7 +1869,15 @@ extends Activity {
         }
         for (int i = 0; i < this.bottomNav.getChildCount(); ++i) {
             View item = this.bottomNav.getChildAt(i);
-            boolean active = item.getTag() == this.currentScreen;
+            Object tag = item.getTag();
+            boolean active;
+            if ("nav_search".equals(tag)) {
+                active = this.currentScreen == this.libraryScreen && this.searchVisible;
+            } else if (tag == this.libraryScreen) {
+                active = this.currentScreen == this.libraryScreen && !this.searchVisible;
+            } else {
+                active = tag == this.currentScreen;
+            }
             for (int j = 0; j < ((LinearLayout)item).getChildCount(); ++j) {
                 View child = ((LinearLayout)item).getChildAt(j);
                 if (!(child instanceof TextView)) continue;
@@ -1713,6 +1931,7 @@ extends Activity {
             this.libraryBackStack.push(previousTag);
         }
         this.detailTitle.setText((CharSequence)title);
+        this.stopEqualizerAnimationsInList(this.detailList);
         this.detailList.removeAllViews();
         this.detailPlayActions = showPlayActions;
         this.detailActions.setVisibility(showPlayActions ? 0 : 8);
@@ -1793,7 +2012,12 @@ extends Activity {
             return;
         }
         int count = this.visibleSongCount();
-        this.homeCountText.setText((CharSequence)(count + (count == 1 ? " song" : " songs")));
+        String q = this.homeSearchInput == null ? "" : this.homeSearchInput.getText().toString().trim();
+        if (q.isEmpty()) {
+            this.homeCountText.setText((CharSequence)(count + (count == 1 ? " song in your library" : " songs in your library")));
+        } else {
+            this.homeCountText.setText((CharSequence)(count + (count == 1 ? " match" : " matches")));
+        }
     }
 
     private int visibleSongCount() {
@@ -1813,34 +2037,89 @@ extends Activity {
     private void refreshHomeData() {
         this.updateHomeCount();
         this.refreshBrowseData();
+        if (this.homeGreetingText != null) {
+            this.homeGreetingText.setText((CharSequence)this.greetingText());
+        }
         if (this.homeRecentList != null) {
             this.homeRecentList.removeAllViews();
             ArrayList<SongInfo> recent = this.recentSongs();
             if (recent.isEmpty()) {
-                LinearLayout empty = new LinearLayout((Context)this);
-                empty.setOrientation(0);
-                empty.setGravity(16);
-                empty.addView((View)this.bodyText("Nothing played yet.", 13, false));
-                empty.addView((View)this.actionText("Browse folders", v -> this.browseFolders()), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-2, -2));
+                TextView empty = this.bodyText("Play something to see it here.", 13, false);
+                empty.setTextColor(this.SECONDARY);
+                empty.setPadding(this.dp(4), this.dp(10), this.dp(4), this.dp(10));
                 this.homeRecentList.addView((View)empty);
             } else {
-                for (int i = 0; i < Math.min(5, recent.size()); ++i) {
-                    int index = i;
-                    SongInfo info = recent.get(i);
-                    this.addListRow(this.homeRecentList, info.title, info.artist + "  \u2022  " + this.formatDuration(info.duration), v -> this.playCollection(recent, index, QueueSource.RECENT), null, null);
+                int limit = Math.min(12, recent.size());
+                for (int i = 0; i < limit; ++i) {
+                    final int index = i;
+                    final SongInfo info = recent.get(i);
+                    this.homeRecentList.addView((View)this.makeRecentCard(info, v -> this.playCollection(recent, index, QueueSource.RECENT)));
                 }
             }
         }
+        this.refreshHomeQuickPicks();
+        // keep legacy shortcuts harmlessly in sync (hidden containers)
         if (this.homeFavouritesList != null) {
             this.homeFavouritesList.removeAllViews();
-            int favourites = this.favouriteSongs().size();
-            this.homeFavouritesList.addView((View)this.makeCard(R.drawable.ic_pk_favourite_filled, "Favourites", favourites + (favourites == 1 ? " song" : " songs"), v -> this.showFavouritesScreen()));
         }
         if (this.homePlaylistsList != null) {
             this.homePlaylistsList.removeAllViews();
-            int playlists = this.loadPlaylistNames().size();
-            this.homePlaylistsList.addView((View)this.makeCard(R.drawable.ic_pk_playlists, "Playlists", playlists + (playlists == 1 ? " playlist" : " playlists"), v -> this.showScreen(this.playlistsScreen)));
         }
+    }
+
+    private View makeRecentCard(SongInfo info, View.OnClickListener click) {
+        LinearLayout card = new LinearLayout((Context)this);
+        card.setOrientation(1);
+        card.setPadding(this.dp(8), this.dp(8), this.dp(8), this.dp(8));
+        card.setClickable(true);
+        card.setFocusable(true);
+        this.applyRipple(card);
+        card.setOnClickListener(click);
+
+        FrameLayout artWrap = new FrameLayout((Context)this);
+        GradientDrawable artBg = new GradientDrawable();
+        artBg.setColor(Color.rgb((int)30, (int)30, (int)36));
+        artBg.setCornerRadius((float)this.dp(14));
+        artBg.setStroke(this.dp(1), Color.rgb((int)55, (int)55, (int)66));
+        artWrap.setBackground((Drawable)artBg);
+        artWrap.setClipToOutline(true);
+        artWrap.setOutlineProvider(new ViewOutlineProvider(){
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), (float)MainActivity.this.dp(14));
+            }
+        });
+        ImageView art = new ImageView((Context)this);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setImageResource(R.drawable.ic_pk_songs);
+        art.setImageTintList(ColorStateList.valueOf((int)this.SECONDARY));
+        art.setPadding(this.dp(22), this.dp(22), this.dp(22), this.dp(22));
+        art.setContentDescription((CharSequence)("Album artwork for " + info.title));
+        artWrap.addView((View)art, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -1));
+        this.loadRowArtwork(art, info);
+        card.addView((View)artWrap, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(118), this.dp(118)));
+
+        TextView title = new TextView((Context)this);
+        title.setText((CharSequence)info.title);
+        title.setTextColor(this.WHITE);
+        title.setTextSize(13.0f);
+        title.setTypeface(Typeface.DEFAULT, 1);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(0, this.dp(8), 0, 0);
+        card.addView((View)title, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(118), -2));
+
+        TextView sub = new TextView((Context)this);
+        sub.setText((CharSequence)info.artist);
+        sub.setTextColor(this.SECONDARY);
+        sub.setTextSize(11.0f);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView((View)sub, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(118), -2));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = this.dp(6);
+        card.setLayoutParams((ViewGroup.LayoutParams)lp);
+        return (View)card;
     }
 
     private void refreshBrowseData() {
@@ -4095,13 +4374,17 @@ extends Activity {
     }
 
     private void refreshSongHighlights() {
-        if (!this.isSongsListVisible()) {
-            return;
-        }
         MediaItem current = this.controller == null ? null : this.controller.getCurrentMediaItem();
         String currentId = current == null ? null : current.mediaId;
-        for (int i = 0; i < this.songList.getChildCount(); ++i) {
-            View row = this.songList.getChildAt(i);
+        this.refreshSongHighlightsInList(this.songList, currentId);
+        this.refreshSongHighlightsInList(this.homeQuickPicksList, currentId);
+        this.refreshSongHighlightsInList(this.detailList, currentId);
+    }
+
+    private void refreshSongHighlightsInList(LinearLayout list, String currentId) {
+        if (list == null) return;
+        for (int i = 0; i < list.getChildCount(); ++i) {
+            View row = list.getChildAt(i);
             Object tag = row.getTag();
             boolean isCurrent = false;
             if (currentId != null && tag instanceof String && ((String)tag).startsWith("song_row:")) {
@@ -4129,12 +4412,105 @@ extends Activity {
         if (container.getChildCount() > 0 && (details = container.getChildAt(0)) instanceof LinearLayout && ((LinearLayout)details).getChildCount() > 0 && (title = ((LinearLayout)details).getChildAt(0)) instanceof TextView) {
             ((TextView)title).setTextColor(isCurrent ? Color.rgb((int)255, (int)48, (int)69) : this.WHITE);
         }
-        if (container.getChildCount() > 1 && (cover = container.getChildAt(1)) instanceof ImageView) {
-            ImageView coverView = (ImageView)cover;
-            if (!(coverView.getDrawable() instanceof android.graphics.drawable.BitmapDrawable)) {
-                coverView.setImageTintList(ColorStateList.valueOf((int)(isCurrent ? this.RED : this.SECONDARY)));
+        // Find cover (ImageView) and eq indicator by tag regardless of index.
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child instanceof ImageView) {
+                ImageView coverView = (ImageView)child;
+                if (!(coverView.getDrawable() instanceof android.graphics.drawable.BitmapDrawable)) {
+                    coverView.setImageTintList(ColorStateList.valueOf((int)(isCurrent ? this.RED : this.SECONDARY)));
+                }
+            } else if (child instanceof LinearLayout && "now_eq".equals(child.getTag())) {
+                child.setVisibility(isCurrent ? 0 : 8);
+                this.syncEqualizerIndicator((LinearLayout)child, isCurrent);
             }
         }
+    }
+
+    private LinearLayout makeEqualizerIndicator() {
+        LinearLayout bars = new LinearLayout((Context)this);
+        bars.setOrientation(0);
+        bars.setGravity(80); // bottom
+        bars.setPadding(0, 0, 0, 0);
+        for (int i = 0; i < 3; i++) {
+            View bar = new View((Context)this);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(this.RED);
+            bg.setCornerRadius((float)this.dp(2));
+            bar.setBackground((Drawable)bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(this.dp(3), this.dp(6));
+            lp.rightMargin = i < 2 ? this.dp(2) : 0;
+            lp.gravity = 80;
+            bars.addView(bar, (ViewGroup.LayoutParams)lp);
+        }
+        return bars;
+    }
+
+    private void stopEqualizerAnimationsInList(LinearLayout list) {
+        if (list == null) return;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View row = list.getChildAt(i);
+            if (!(row instanceof LinearLayout)) continue;
+            LinearLayout container = (LinearLayout)row;
+            for (int j = 0; j < container.getChildCount(); j++) {
+                View child = container.getChildAt(j);
+                if (child instanceof LinearLayout && "now_eq".equals(child.getTag())) {
+                    this.syncEqualizerIndicator((LinearLayout)child, false);
+                }
+            }
+        }
+    }
+
+    private void syncEqualizerIndicator(LinearLayout bars, boolean isCurrent) {
+        if (bars == null) return;
+        // stop any existing animators stored as tag
+        Object tag = bars.getTag(0x706B6571);
+        if (tag instanceof java.util.ArrayList) {
+            ArrayList<?> list = (ArrayList<?>)tag;
+            for (Object o : list) {
+                if (o instanceof ValueAnimator) ((ValueAnimator)o).cancel();
+            }
+        }
+        boolean playing = isCurrent && this.controller != null && this.controller.isPlaying();
+        int minH = this.dp(4);
+        int maxH = this.dp(16);
+        if (!playing) {
+            // static/paused: small bars, visible only when current
+            int[] heights = new int[]{this.dp(6), this.dp(10), this.dp(5)};
+            for (int i = 0; i < bars.getChildCount() && i < 3; i++) {
+                View b = bars.getChildAt(i);
+                ViewGroup.LayoutParams lp = b.getLayoutParams();
+                lp.height = isCurrent ? heights[i] : minH;
+                b.setLayoutParams(lp);
+                b.setAlpha(isCurrent ? 1.0f : 0f);
+            }
+            bars.setTag(0x706B6571, (Object)null);
+            return;
+        }
+        ArrayList<ValueAnimator> anims = new ArrayList<ValueAnimator>();
+        int[] base = new int[]{this.dp(7), this.dp(14), this.dp(9)};
+        for (int i = 0; i < bars.getChildCount() && i < 3; i++) {
+            final View b = bars.getChildAt(i);
+            b.setAlpha(1.0f);
+            ValueAnimator va = ValueAnimator.ofInt(minH, maxH);
+            va.setDuration(320L + (i * 90L));
+            va.setRepeatMode(ValueAnimator.REVERSE);
+            va.setRepeatCount(ValueAnimator.INFINITE);
+            va.setStartDelay((long)(i * 110));
+            final int startH = base[i];
+            va.addUpdateListener(animation -> {
+                Object v = animation.getAnimatedValue();
+                int h = v instanceof Integer ? ((Integer)v).intValue() : startH;
+                ViewGroup.LayoutParams lp = b.getLayoutParams();
+                if (lp.height != h) {
+                    lp.height = h;
+                    b.setLayoutParams(lp);
+                }
+            });
+            va.start();
+            anims.add(va);
+        }
+        bars.setTag(0x706B6571, (Object)anims);
     }
 
     private void renderSongRows() {
@@ -4153,6 +4529,7 @@ extends Activity {
         this.savedScrollY = 0;
         this.visibleSongInfo.clear();
         this.activeQueueSource = query.isEmpty() ? this.baseQueueSource : QueueSource.SEARCH;
+        this.stopEqualizerAnimationsInList(this.songList);
         this.songList.removeAllViews();
         int total = this.songInfo.size();
         int[] shown = new int[]{0};
@@ -4318,6 +4695,14 @@ extends Activity {
         details.addView((View)titleView);
         details.addView((View)artistView);
         row.addView((View)details, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+        LinearLayout eq = this.makeEqualizerIndicator();
+        eq.setTag((Object)"now_eq");
+        eq.setVisibility(isCurrent ? 0 : 8);
+        LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(this.dp(18), this.dp(18));
+        eqLp.rightMargin = this.dp(10);
+        row.addView((View)eq, (ViewGroup.LayoutParams)eqLp);
+
         row.addView((View)cover, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(46), this.dp(46)));
         this.loadRowArtwork(cover, info);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
@@ -4328,6 +4713,7 @@ extends Activity {
             this.showSongActions(info, collection, collectionIndex, sourceType);
             return true;
         });
+        this.syncEqualizerIndicator(eq, isCurrent);
     }
 
     private void showSongActions(SongInfo info, List<SongInfo> collection, int collectionIndex, QueueSource sourceType) {
