@@ -33,8 +33,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
-import android.media.audiofx.BassBoost;
-import android.media.audiofx.Equalizer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -142,10 +140,6 @@ extends Activity {
     private static final String PREFS_NAME = "pk_music_settings";
     private static final String THEME_KEY = "app_theme";
     private static final String SPEED_KEY = "playback_speed";
-    private static final String EQUALIZER_ENABLED_KEY = "equalizer_enabled";
-    private static final String EQUALIZER_LEVELS_KEY = "equalizer_levels";
-    private static final String BASS_ENABLED_KEY = "bass_boost_enabled";
-    private static final String BASS_STRENGTH_KEY = "bass_boost_strength";
     private static final String PLAYLIST_PREFS = "pk_music_playlists";
     private static final String PLAYLIST_NAMES_KEY = "playlist_names";
     private static final String PLAYLIST_ITEM_PREFIX = "pl_v2_";
@@ -267,6 +261,10 @@ extends Activity {
     private long lastPersistedPositionMs = -1L;
     private MarqueeTextView nowTitle;
     private TextView nowArtist;
+    private LinearLayout homeNowPlaying;
+    private ImageView homeNowIcon;
+    private MarqueeTextView homeNowTitle;
+    private TextView homeNowArtist;
     private TextView coverPlaceholder;
     private FrameLayout vinylDisc;
     private ImageView albumArtwork;
@@ -288,13 +286,6 @@ extends Activity {
     private ImageView playButton;
     private SeekBar seekBar;
     private float playbackSpeed = 1.0f;
-    private boolean equalizerEnabled = false;
-    private boolean bassBoostEnabled = false;
-    private short[] equalizerLevels = null;
-    private short bassBoostStrength = 0;
-    private Equalizer equalizer;
-    private BassBoost bassBoost;
-    private int effectsSessionId = 0;
     private int sleepTimerMinutes = 0;
     private long sleepTimerStartedAtMs = 0L;
     private MediaController controller;
@@ -383,18 +374,13 @@ extends Activity {
         }
 
         public void onIsPlayingChanged(boolean isPlaying) {
-            if (isPlaying) {
-                MainActivity.this.ensureAudioEffects();
-            }
             MainActivity.this.updatePlayButton();
             MainActivity.this.updateFavouriteButton();
+            MainActivity.this.updateNowPlaying();
             MainActivity.this.updateTitleMarquee();
         }
 
         public void onPlaybackStateChanged(int playbackState) {
-            if (playbackState == 3) {
-                MainActivity.this.ensureAudioEffects();
-            }
             MainActivity.this.updateNowPlaying();
             MainActivity.this.updateFavouriteButton();
             MainActivity.this.updateProgress();
@@ -1463,6 +1449,44 @@ extends Activity {
     private void buildHomeScreen() {
         LinearLayout content = this.newContentColumn();
         this.addHeader(content, "PK MUSIC PLAYER");
+        this.homeNowPlaying = new LinearLayout((Context)this);
+        this.homeNowPlaying.setOrientation(0);
+        this.homeNowPlaying.setGravity(16);
+        this.homeNowPlaying.setPadding(this.dp(12), this.dp(10), this.dp(12), this.dp(10));
+        GradientDrawable nowStrip = new GradientDrawable();
+        nowStrip.setColor(this.SURFACE);
+        nowStrip.setCornerRadius((float)this.dp(14));
+        nowStrip.setStroke(this.dp(1), Color.rgb((int)55, (int)55, (int)66));
+        this.homeNowPlaying.setBackground((Drawable)nowStrip);
+        this.homeNowPlaying.setClickable(true);
+        this.homeNowPlaying.setFocusable(true);
+        this.homeNowPlaying.setOnClickListener(v -> this.showPlayerScreen());
+        this.homeNowIcon = this.makeIconAction(R.drawable.ic_pk_play, "Open player", 40);
+        this.homeNowIcon.setImageTintList(ColorStateList.valueOf((int)this.SKY_BLUE));
+        this.homeNowIcon.setOnClickListener(null);
+        this.homeNowIcon.setClickable(false);
+        this.homeNowIcon.setFocusable(false);
+        LinearLayout nowLabels = new LinearLayout((Context)this);
+        nowLabels.setOrientation(1);
+        this.homeNowTitle = new MarqueeTextView((Context)this);
+        this.homeNowTitle.setText((CharSequence)"No song selected");
+        this.homeNowTitle.setTextColor(this.WHITE);
+        this.homeNowTitle.setTextSize(15.0f);
+        this.homeNowTitle.setTypeface(Typeface.DEFAULT, 1);
+        this.homeNowTitle.setMaxLines(1);
+        this.homeNowArtist = new TextView((Context)this);
+        this.homeNowArtist.setText((CharSequence)"Choose a song from your library");
+        this.homeNowArtist.setTextColor(this.SECONDARY);
+        this.homeNowArtist.setTextSize(12.0f);
+        this.homeNowArtist.setMaxLines(1);
+        this.homeNowArtist.setEllipsize(TextUtils.TruncateAt.END);
+        nowLabels.addView((View)this.homeNowTitle);
+        nowLabels.addView((View)this.homeNowArtist);
+        this.homeNowPlaying.addView((View)this.homeNowIcon, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(40), this.dp(40)));
+        this.homeNowPlaying.addView((View)nowLabels, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
+        LinearLayout.LayoutParams nowParams = new LinearLayout.LayoutParams(-1, -2);
+        nowParams.topMargin = this.dp(6);
+        content.addView((View)this.homeNowPlaying, (ViewGroup.LayoutParams)nowParams);
         content.addView((View)this.bodyText("Your Music", 24, true));
         this.homeCountText = this.bodyText("0 songs", 13, false);
         this.homeCountText.setTextColor(this.SECONDARY);
@@ -1588,7 +1612,6 @@ extends Activity {
         content.addView((View)this.sectionTitle("PLAYBACK"));
         content.addView((View)this.makeCard("\u23e9", "Playback speed", "0.5x to 2x", v -> this.showPlaybackSpeedPicker()));
         content.addView((View)this.makeCard("\u263e", "Sleep timer", "Stop playback automatically", v -> this.showSleepTimerPicker()));
-        content.addView((View)this.makeCard("\u266c", "Sound effects", "Equalizer and bass boost", v -> this.showSoundEffectsDialog()));
         content.addView((View)this.sectionTitle("ABOUT"));
         content.addView((View)this.makeCard("i", "App information", "Version and developer", v -> this.showAboutDialog()));
         content.addView((View)this.makeCard("\u21a5", "App Update", "Check for a newer version", v -> this.showUpdateMessage()));
@@ -1896,6 +1919,13 @@ extends Activity {
         }
         boolean playing = this.controller != null && this.controller.isPlaying();
         this.nowTitle.setMarqueeEnabled(playing && this.showingPlayerScreen && this.activityResumed && !this.activityDestroyed);
+        if (this.homeNowTitle != null) {
+            this.homeNowTitle.setMarqueeEnabled(playing && this.currentScreen == this.homeScreen && !this.showingPlayerScreen && this.activityResumed && !this.activityDestroyed);
+        }
+        if (this.homeNowPlaying != null) {
+            boolean hasSong = this.controller != null && this.controller.getCurrentMediaItem() != null;
+            this.homeNowPlaying.setVisibility(hasSong && this.currentScreen == this.homeScreen && !this.showingPlayerScreen ? 0 : 8);
+        }
     }
 
     private void loadSavedTheme() {
@@ -2917,36 +2947,6 @@ extends Activity {
         if (this.playbackSpeed < 0.5f || this.playbackSpeed > 2.0f) {
             this.playbackSpeed = 1.0f;
         }
-        this.equalizerEnabled = prefs.getBoolean(EQUALIZER_ENABLED_KEY, false);
-        this.bassBoostEnabled = prefs.getBoolean(BASS_ENABLED_KEY, false);
-        this.bassBoostStrength = (short)Math.max(0, Math.min(1000, prefs.getInt(BASS_STRENGTH_KEY, 0)));
-        String levels = prefs.getString(EQUALIZER_LEVELS_KEY, "");
-        if (!levels.isEmpty()) {
-            String[] parts = levels.split(",");
-            short[] parsed = new short[parts.length];
-            try {
-                for (int i = 0; i < parts.length; ++i) {
-                    parsed[i] = Short.parseShort(parts[i]);
-                }
-                this.equalizerLevels = parsed;
-            }
-            catch (NumberFormatException e) {
-                this.equalizerLevels = null;
-            }
-        }
-    }
-
-    private void saveSoundSettings() {
-        StringBuilder levels = new StringBuilder();
-        if (this.equalizerLevels != null) {
-            for (int i = 0; i < this.equalizerLevels.length; ++i) {
-                if (i > 0) {
-                    levels.append(',');
-                }
-                levels.append(this.equalizerLevels[i]);
-            }
-        }
-        this.getSharedPreferences(PREFS_NAME, 0).edit().putBoolean(EQUALIZER_ENABLED_KEY, this.equalizerEnabled).putString(EQUALIZER_LEVELS_KEY, levels.toString()).putBoolean(BASS_ENABLED_KEY, this.bassBoostEnabled).putInt(BASS_STRENGTH_KEY, (int)this.bassBoostStrength).apply();
     }
 
     private void showPlaybackSpeedPicker() {
@@ -3017,192 +3017,6 @@ extends Activity {
         this.handler.removeCallbacks(this.sleepTimerUpdater);
     }
 
-    private void releaseAudioEffects() {
-        if (this.equalizer != null) {
-            try {
-                this.equalizer.release();
-            }
-            catch (Exception exception) {
-                // empty catch block
-            }
-            this.equalizer = null;
-        }
-        if (this.bassBoost != null) {
-            try {
-                this.bassBoost.release();
-            }
-            catch (Exception exception) {
-                // empty catch block
-            }
-            this.bassBoost = null;
-        }
-        this.effectsSessionId = 0;
-    }
-
-    private boolean ensureAudioEffects() {
-        return this.ensureAudioEffects(PlaybackService.currentAudioSessionId());
-    }
-
-    private boolean ensureAudioEffects(int sessionId) {
-        if (sessionId <= 0) {
-            return false;
-        }
-        if (this.effectsSessionId != sessionId) {
-            this.releaseAudioEffects();
-            this.effectsSessionId = sessionId;
-        }
-        if (this.equalizer == null) {
-            try {
-                this.equalizer = new Equalizer(0, sessionId);
-                this.applyEqualizerLevels();
-                this.equalizer.setEnabled(this.equalizerEnabled);
-            }
-            catch (Exception e) {
-                Log.w((String)TAG, (String)"Could not attach equalizer", (Throwable)e);
-                this.equalizer = null;
-            }
-        }
-        if (this.bassBoost == null) {
-            try {
-                this.bassBoost = new BassBoost(0, sessionId);
-                this.bassBoost.setStrength(this.bassBoostStrength);
-                this.bassBoost.setEnabled(this.bassBoostEnabled);
-            }
-            catch (Exception e) {
-                Log.w((String)TAG, (String)"Could not attach bass boost", (Throwable)e);
-                this.bassBoost = null;
-            }
-        }
-        return this.equalizer != null || this.bassBoost != null;
-    }
-
-    private void applyEqualizerLevels() {
-        if (this.equalizer == null) {
-            return;
-        }
-        short bands = this.equalizer.getNumberOfBands();
-        short[] range = this.equalizer.getBandLevelRange();
-        if (this.equalizerLevels == null || this.equalizerLevels.length != bands) {
-            this.equalizerLevels = new short[bands];
-        }
-        for (short band = 0; band < bands; band = (short)(band + 1)) {
-            short level = this.equalizerLevels[band];
-            if (level < range[0]) {
-                level = range[0];
-            }
-            if (level > range[1]) {
-                level = range[1];
-            }
-            this.equalizerLevels[band] = level;
-            this.equalizer.setBandLevel(band, level);
-        }
-    }
-
-    private void showSoundEffectsDialog() {
-        if (!this.ensureAudioEffects()) {
-            this.toast("Start playback first, then open sound effects.");
-            return;
-        }
-        ScrollView scroll = new ScrollView((Context)this);
-        LinearLayout panel = new LinearLayout((Context)this);
-        panel.setOrientation(1);
-        panel.setPadding(this.dp(12), this.dp(8), this.dp(12), this.dp(8));
-        CheckBox equalizerToggle = new CheckBox((Context)this);
-        equalizerToggle.setText((CharSequence)"Enable equalizer");
-        equalizerToggle.setChecked(this.equalizerEnabled);
-        equalizerToggle.setEnabled(this.equalizer != null);
-        equalizerToggle.setOnCheckedChangeListener((button, checked) -> {
-            this.equalizerEnabled = checked;
-            if (this.equalizer != null) {
-                this.equalizer.setEnabled(checked);
-            }
-            this.saveSoundSettings();
-        });
-        panel.addView((View)equalizerToggle);
-        if (this.equalizer != null) {
-            short bands = this.equalizer.getNumberOfBands();
-            if (this.equalizerLevels == null || this.equalizerLevels.length != bands) {
-                this.applyEqualizerLevels();
-            }
-            final short[] range = this.equalizer.getBandLevelRange();
-            for (short band = 0; band < bands; band = (short)(band + 1)) {
-                final short bandIndex = band;
-                TextView label = new TextView((Context)this);
-                int frequencyKhz = this.equalizer.getCenterFreq(band) / 1000;
-                label.setText((CharSequence)(frequencyKhz + " kHz"));
-                label.setTextColor(-1);
-                label.setTextSize(13.0f);
-                panel.addView((View)label);
-                SeekBar bar = new SeekBar((Context)this);
-                bar.setMax(range[1] - range[0]);
-                bar.setProgress(this.equalizerLevels[bandIndex] - range[0]);
-                bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-
-                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                        short level;
-                        if (!fromUser) {
-                            return;
-                        }
-                        ((MainActivity)MainActivity.this).equalizerLevels[bandIndex] = level = (short)(range[0] + progress);
-                        if (MainActivity.this.equalizer != null) {
-                            MainActivity.this.equalizer.setBandLevel(bandIndex, level);
-                        }
-                        MainActivity.this.saveSoundSettings();
-                    }
-
-                    public void onStartTrackingTouch(SeekBar seekBar) {
-                    }
-
-                    public void onStopTrackingTouch(SeekBar seekBar) {
-                    }
-                });
-                panel.addView((View)bar, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, -2));
-            }
-        }
-        CheckBox bassToggle = new CheckBox((Context)this);
-        bassToggle.setText((CharSequence)"Enable bass boost");
-        bassToggle.setChecked(this.bassBoostEnabled);
-        bassToggle.setEnabled(this.bassBoost != null);
-        bassToggle.setOnCheckedChangeListener((button, checked) -> {
-            this.bassBoostEnabled = checked;
-            if (this.bassBoost != null) {
-                this.bassBoost.setEnabled(checked);
-            }
-            this.saveSoundSettings();
-        });
-        panel.addView((View)bassToggle);
-        TextView bassLabel = new TextView((Context)this);
-        bassLabel.setText((CharSequence)"Bass boost");
-        bassLabel.setTextColor(-1);
-        bassLabel.setTextSize(13.0f);
-        panel.addView((View)bassLabel);
-        SeekBar bassBar = new SeekBar((Context)this);
-        bassBar.setMax(1000);
-        bassBar.setProgress((int)this.bassBoostStrength);
-        bassBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (!fromUser) {
-                    return;
-                }
-                MainActivity.this.bassBoostStrength = (short)progress;
-                if (MainActivity.this.bassBoost != null) {
-                    MainActivity.this.bassBoost.setStrength(MainActivity.this.bassBoostStrength);
-                }
-                MainActivity.this.saveSoundSettings();
-            }
-
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        panel.addView((View)bassBar, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, -2));
-        scroll.addView((View)panel);
-        this.trackDialog(new AlertDialog.Builder((Context)this).setTitle((CharSequence)"Sound effects").setView((View)scroll).setPositiveButton((CharSequence)"Done", null).show());
-    }
-
     private void showAboutDialog() {
         this.trackDialog(new AlertDialog.Builder((Context)this).setTitle((CharSequence)"PK Music Player").setMessage((CharSequence)("Developed by rEKANS254\nContact: github.com/rEKANS254\nVersion: " + this.installedVersionName() + "\nTheme: " + this.themeName)).setPositiveButton((CharSequence)"OK", null).show());
     }
@@ -3247,7 +3061,6 @@ extends Activity {
                     finally {
                         this.suppressingPlaybackStateSave = false;
                     }
-                    this.ensureAudioEffects();
                     if (this.controller.getCurrentMediaItem() != null) {
                         this.pendingPlaybackRestore = false;
                     }
@@ -4314,7 +4127,7 @@ extends Activity {
         }
         container.setBackground((Drawable)background);
         if (container.getChildCount() > 0 && (details = container.getChildAt(0)) instanceof LinearLayout && ((LinearLayout)details).getChildCount() > 0 && (title = ((LinearLayout)details).getChildAt(0)) instanceof TextView) {
-            ((TextView)title).setTextColor(isCurrent ? Color.rgb((int)255, (int)48, (int)69) : -1);
+            ((TextView)title).setTextColor(isCurrent ? Color.rgb((int)255, (int)48, (int)69) : this.WHITE);
         }
         if (container.getChildCount() > 1 && (cover = container.getChildAt(1)) instanceof ImageView) {
             ImageView coverView = (ImageView)cover;
@@ -4773,6 +4586,7 @@ extends Activity {
         if (item == null) {
             this.nowTitle.setText((CharSequence)"No song selected");
             this.nowArtist.setText((CharSequence)"Choose a song from your library");
+            this.updateHomeNowPlaying(null);
             if (this.quoteText != null) {
                 this.quoteText.setVisibility(4);
             }
@@ -4783,12 +4597,62 @@ extends Activity {
             return;
         }
         MediaMetadata metadata = item.mediaMetadata;
-        this.nowTitle.setText(metadata.title != null ? metadata.title : "Unknown title");
-        this.nowArtist.setText(metadata.artist != null ? metadata.artist : "Unknown artist");
+        SongInfo localInfo = this.findSongInfoForItem(item);
+        this.nowTitle.setText((CharSequence)this.displayTitle(metadata, localInfo));
+        this.nowArtist.setText((CharSequence)this.displayArtist(metadata, localInfo));
+        this.updateHomeNowPlaying(item);
         this.updateAlbumArtwork(metadata, item);
         this.updateTitleMarquee();
         this.updatePlayButton();
         this.updateProgress();
+    }
+
+    private void updateHomeNowPlaying(MediaItem item) {
+        if (this.homeNowPlaying == null || this.homeNowTitle == null) {
+            return;
+        }
+        if (item == null) {
+            this.homeNowTitle.setText((CharSequence)"No song selected");
+            this.homeNowArtist.setText((CharSequence)"Choose a song from your library");
+            this.homeNowPlaying.setVisibility(8);
+            return;
+        }
+        MediaMetadata metadata = item.mediaMetadata;
+        SongInfo localInfo = this.findSongInfoForItem(item);
+        this.homeNowTitle.setText((CharSequence)this.displayTitle(metadata, localInfo));
+        this.homeNowArtist.setText((CharSequence)this.displayArtist(metadata, localInfo));
+        this.homeNowPlaying.setVisibility(0);
+        boolean playing = this.controller != null && this.controller.isPlaying();
+        this.homeNowIcon.setImageResource(playing ? R.drawable.ic_pk_pause : R.drawable.ic_pk_play);
+        this.homeNowTitle.setMarqueeEnabled(playing && this.activityResumed && !this.activityDestroyed);
+    }
+
+    private String displayTitle(MediaMetadata metadata, SongInfo localInfo) {
+        String fromMetadata = metadata == null ? "" : MainActivity.artworkText(metadata.title);
+        if (!fromMetadata.isEmpty()) {
+            return fromMetadata;
+        }
+        if (localInfo != null && localInfo.title != null) {
+            String fromLibrary = MainActivity.artworkText(localInfo.title);
+            if (!fromLibrary.isEmpty()) {
+                return fromLibrary;
+            }
+        }
+        return "Unknown title";
+    }
+
+    private String displayArtist(MediaMetadata metadata, SongInfo localInfo) {
+        String fromMetadata = metadata == null ? "" : MainActivity.artworkText(metadata.artist);
+        if (!fromMetadata.isEmpty()) {
+            return fromMetadata;
+        }
+        if (localInfo != null && localInfo.artist != null) {
+            String fromLibrary = MainActivity.artworkText(localInfo.artist);
+            if (!fromLibrary.isEmpty()) {
+                return fromLibrary;
+            }
+        }
+        return "Unknown artist";
     }
 
     private static String artworkText(CharSequence value) {
@@ -5630,7 +5494,6 @@ extends Activity {
         this.artworkExecutor.shutdownNow();
         this.folderExecutor.shutdownNow();
         this.cancelSleepTimer();
-        this.releaseAudioEffects();
         this.dismissAllDialogs();
         if (this.controller != null) {
             this.savePlaybackState();
