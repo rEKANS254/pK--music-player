@@ -208,7 +208,7 @@ extends Activity {
     private LinearLayout homeFilterRow;
     private HorizontalScrollView homeRecentScroll;
     private LinearLayout homeQuickPicksList;
-    private String homeFilter = "All";
+    private String homeFilter = "Songs";
     private boolean syncingSearchText = false;
     private LinearLayout browseCategoryList;
     private LinearLayout playlistsRootList;
@@ -1551,7 +1551,7 @@ extends Activity {
     }
 
     private void handleHomeFilterSelection(String filter) {
-        // "All" and "Songs" keep the Home quick-picks view; Albums/Artists go to real views.
+        // "Songs" keeps the Home quick-picks view; Albums/Artists open the real views.
         if ("Albums".equals(filter)) {
             this.showAlbumList();
             return;
@@ -1635,7 +1635,7 @@ extends Activity {
         this.homeFilterRow = new LinearLayout((Context)this);
         this.homeFilterRow.setOrientation(0);
         this.homeFilterRow.setPadding(0, this.dp(12), 0, 0);
-        String[] filters = new String[]{"All", "Songs", "Albums", "Artists"};
+        String[] filters = new String[]{"Songs", "Albums", "Artists"};
         for (String f : filters) {
             TextView chip = this.makeFilterChip(f);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
@@ -1643,6 +1643,7 @@ extends Activity {
             this.homeFilterRow.addView((View)chip, (ViewGroup.LayoutParams)clp);
         }
         content.addView((View)this.homeFilterRow);
+        this.homeFilter = "Songs";
         this.updateFilterChipStyles();
 
         this.homeNowPlaying = new LinearLayout((Context)this);
@@ -1787,8 +1788,7 @@ extends Activity {
         LinearLayout content = this.newContentColumn();
         this.addHeader(content, "SETTINGS");
         content.addView((View)this.bodyText("Settings", 24, true));
-        content.addView((View)this.sectionTitle("APPEARANCE"));
-        content.addView((View)this.makeCard("\u25d0", "App theme", "Dark, Light, Purple, Red", v -> this.showThemePicker()));
+        // Theme selection removed per request; default theme remains active.
         content.addView((View)this.sectionTitle("PLAYBACK"));
         content.addView((View)this.makeCard("\u23e9", "Playback speed", "0.5x to 2x", v -> this.showPlaybackSpeedPicker()));
         content.addView((View)this.makeCard("\u263e", "Sleep timer", "Stop playback automatically", v -> this.showSleepTimerPicker()));
@@ -4645,9 +4645,9 @@ extends Activity {
     }
 
     private void addSongRow(LinearLayout container, SongInfo info, int collectionIndex, List<SongInfo> collection, QueueSource sourceType) {
-        String title = info.title;
-        String artist = info.artist;
-        long duration = info.duration;
+        String title = (info == null || info.title == null || info.title.trim().isEmpty()) ? "Unknown title" : info.title;
+        String artist = (info == null || info.artist == null || info.artist.trim().isEmpty()) ? "Unknown artist" : info.artist;
+        long duration = info == null ? 0L : info.duration;
         LinearLayout row = new LinearLayout((Context)this);
         row.setOrientation(0);
         row.setGravity(16);
