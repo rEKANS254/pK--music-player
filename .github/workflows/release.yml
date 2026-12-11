@@ -173,9 +173,9 @@ jobs:
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           badging="$(aapt dump badging "$APK_PATH")"
           printf '%s\n' "$badging" | grep -q "package: name='com.rekans.pk'"
-          printf '%s\n' "$badging" | grep -q "versionCode='8'"
-          printf '%s\n' "$badging" | grep -q "versionName='2.0.1'"
-          echo "Verified package com.rekans.pk versionCode 8 versionName 2.0.1"
+          printf '%s\n' "$badging" | grep -q "versionCode='9'"
+          printf '%s\n' "$badging" | grep -q "versionName='2.0.2'"
+          echo "Verified package com.rekans.pk versionCode 9 versionName 2.0.2"
 
       - name: Verify trusted release signer digest
         env:
