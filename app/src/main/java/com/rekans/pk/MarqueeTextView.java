@@ -91,6 +91,9 @@ extends TextView {
             return;
         }
         this.marqueeEnabled = enabled;
+        if (!enabled) {
+            this.offsetPx = 0.0f;
+        }
         this.updateFrameLoop();
     }
 
@@ -136,6 +139,9 @@ extends TextView {
             this.removeCallbacks(this.frameRunnable);
             this.frameScheduled = false;
             this.lastFrameAtMs = 0L;
+            if (!this.marqueeEnabled) {
+                this.offsetPx = 0.0f;
+            }
         }
         this.invalidate();
     }

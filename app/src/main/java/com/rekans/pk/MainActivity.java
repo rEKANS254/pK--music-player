@@ -131,13 +131,13 @@ import org.json.JSONObject;
 public class MainActivity
 extends Activity {
     private static final String TAG = "PKMusic";
-    private int BLACK = Color.rgb((int)12, (int)12, (int)15);
-    private int SURFACE = Color.rgb((int)25, (int)25, (int)31);
-    private int RED = Color.rgb((int)255, (int)48, (int)69);
-    private int SKY_BLUE = Color.rgb((int)135, (int)206, (int)235);
+    private int BLACK = Color.parseColor("#100809");
+    private int SURFACE = Color.parseColor("#241014");
+    private int RED = Color.parseColor("#E50935");
+    private int SKY_BLUE = Color.parseColor("#FF244F");
     private int WHITE = -1;
-    private int SECONDARY = Color.rgb((int)176, (int)176, (int)186);
-    private int PLAYER_BG = Color.rgb((int)16, (int)16, (int)20);
+    private int SECONDARY = Color.parseColor("#B5A1A5");
+    private int PLAYER_BG = Color.parseColor("#100809");
     private final int DIALOG_FG = -1;
     private String themeName = "Dark";
     private boolean searchVisible = false;
@@ -555,6 +555,8 @@ extends Activity {
         this.buildScreen();
         this.applyLibraryMessage();
         this.connectPlaybackService();
+        // First launch / no permission: request then scan automatically in onRequestPermissionsResult.
+        // Subsequent launches: load cached library immediately, refresh in background.
         if (this.hasAudioPermission()) {
             if (!this.restoreSavedFolderLibrary()) {
                 this.loadSongs(false);
@@ -606,6 +608,7 @@ extends Activity {
     private void showPlayerScreen() {
         this.showingPlayerScreen = true;
         this.showScreen(this.playerRoot);
+        this.refreshPlayerViews();
     }
 
     private void showScreen(View screen) {
@@ -641,6 +644,10 @@ extends Activity {
         }
         this.updateBottomNavState();
         this.updateTitleMarquee();
+        this.refreshSongHighlights();
+        if (screen == this.playerRoot) {
+            this.refreshPlayerViews();
+        }
     }
 
     private void showLibraryDestination(View screen) {
@@ -766,6 +773,7 @@ extends Activity {
         activityRef = new WeakReference<MainActivity>(this);
         this.syncUpdateDownloadUi();
         this.updateTitleMarquee();
+        this.refreshSongHighlights();
         if (!this.showingPlayerScreen && this.currentScreen == this.homeScreen) {
             this.playLogoTypewriter();
         }
@@ -777,6 +785,9 @@ extends Activity {
         ++this.logoGeneration;
         this.settleLogo();
         this.updateTitleMarquee();
+        this.stopEqualizerAnimationsInList(this.songList);
+        this.stopEqualizerAnimationsInList(this.homeQuickPicksList);
+        this.stopEqualizerAnimationsInList(this.detailList);
         super.onPause();
     }
 
@@ -916,8 +927,9 @@ extends Activity {
         this.vinylDisc = new FrameLayout((Context)this);
         int artworkCorner = this.dp(20);
         GradientDrawable coverBackground = new GradientDrawable();
-        coverBackground.setColor(Color.BLACK);
+        coverBackground.setColor(NowPlayingUi.ELEVATED);
         coverBackground.setCornerRadius((float)artworkCorner);
+        coverBackground.setStroke(this.dp(1), NowPlayingUi.DIVIDER);
         this.vinylDisc.setBackground((Drawable)coverBackground);
         this.vinylDisc.setOutlineProvider(new ViewOutlineProvider(){
 
@@ -929,7 +941,7 @@ extends Activity {
         this.albumArtwork = new ImageView((Context)this);
         this.albumArtwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
         this.albumArtwork.setImageDrawable(this.makeFallbackArtwork());
-        this.albumArtwork.setBackgroundColor(Color.BLACK);
+        this.albumArtwork.setBackgroundColor(NowPlayingUi.MAIN_BG);
         this.displayedArtworkKey = "";
         ++this.artworkGeneration;
         this.vinylDisc.addView((View)this.albumArtwork, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -1));
@@ -948,6 +960,7 @@ extends Activity {
         artworkFrame.setGravity(17);
         LinearLayout artCard = new LinearLayout((Context)this);
         artCard.setOrientation(1);
+        NowPlayingUi.styleSurface((View)artCard, (float)this.dp(24));
         LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(this.dp(coverSize), this.dp(coverSize));
         coverParams.gravity = 17;
         coverParams.topMargin = 0;
@@ -979,6 +992,9 @@ extends Activity {
         this.durationText.setTextColor(this.SECONDARY);
         this.durationText.setTextSize(12.0f);
         this.durationText.setGravity(0x800005);
+        try { NowPlayingUi.styleProgress(this.seekBar); } catch (Throwable ignore) {}
+        try { NowPlayingUi.styleMeta(this.elapsedText); } catch (Throwable ignore) {}
+        try { NowPlayingUi.styleMeta(this.durationText); } catch (Throwable ignore) {}
         this.seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
 
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -1034,6 +1050,8 @@ extends Activity {
         this.applyRipple((View)previousButton);
         this.applyRipple((View)nextButton);
         this.applyRipple((View)this.playButton);
+        try { NowPlayingUi.styleTransportButton(previousButton, false, false); } catch (Throwable ignore) {}
+        try { NowPlayingUi.styleTransportButton(nextButton, false, false); } catch (Throwable ignore) {}
         previousButton.setOnClickListener(v -> {
             if (this.controller == null || this.controller.getMediaItemCount() == 0) {
                 this.toast("No song is playing");
@@ -1132,11 +1150,18 @@ extends Activity {
         infoPanel.setPadding(0, this.dp(2), 0, this.dp(2));
         this.nowTitle.setTextSize(Math.max(21.0f, Math.min(24.0f, (float)controlWidthDp / 16.0f)));
         this.nowTitle.setTextColor(this.WHITE);
+        NowPlayingUi.styleTitle(this.nowTitle);
         this.nowTitle.setGravity(17);
         this.nowTitle.setMaxLines(1);
+        this.nowTitle.setMinHeight(this.dp(34));
         this.nowTitle.setPadding(this.dp(4), this.dp(5), this.dp(4), this.dp(2));
         this.nowArtist.setTextSize(Math.max(13.0f, Math.min(16.0f, (float)controlWidthDp / 24.0f)));
+        this.nowArtist.setTextColor(this.SECONDARY);
+        NowPlayingUi.styleArtist(this.nowArtist);
         this.nowArtist.setEllipsize(TextUtils.TruncateAt.END);
+        this.nowArtist.setGravity(17);
+        this.nowArtist.setMaxLines(1);
+        this.nowArtist.setMinHeight(this.dp(22));
         this.nowArtist.setPadding(this.dp(4), 0, this.dp(4), this.dp(4));
         this.elapsedText.setTextSize(13.0f);
         this.durationText.setTextSize(13.0f);
@@ -1183,10 +1208,10 @@ extends Activity {
         this.libraryScreen = root;
         this.playerScreen = new LinearLayout((Context)this);
         this.playerScreen.setOrientation(1);
-        this.playerScreen.setBackgroundColor(this.PLAYER_BG);
+        this.playerScreen.setBackgroundColor(NowPlayingUi.MAIN_BG);
         this.playerScreen.setPadding(this.dp(8), this.dp(6), this.dp(8), this.dp(8));
         FrameLayout playerTopBar = new FrameLayout((Context)this);
-        playerTopBar.setBackgroundColor(this.PLAYER_BG);
+        playerTopBar.setBackgroundColor(NowPlayingUi.MAIN_BG);
         ImageView backButton = new ImageView((Context)this);
         backButton.setImageResource(R.drawable.ic_pk_back);
         backButton.setImageTintList(ColorStateList.valueOf((int)this.WHITE));
@@ -1222,11 +1247,12 @@ extends Activity {
         playerMenu.setOnClickListener(v -> this.showTopMenu((View)playerMenu));
         playerTopBar.addView((View)playerActions, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-2, this.dp(52), 8388629));
         this.playerScreen.addView((View)playerTopBar, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, this.dp(52)));
-        nowPanel.setBackgroundColor(this.PLAYER_BG);
+        nowPanel.setBackgroundColor(NowPlayingUi.SECONDARY_BG);
         nowPanel.setGravity(1);
         this.playerScreen.addView((View)nowPanel, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, 0, 1.0f));
         this.playerRoot = new ScrollView((Context)this);
         this.playerRoot.setBackgroundColor(this.PLAYER_BG);
+        NowPlayingUi.applyScreenBackground((View)this.playerRoot);
         ((ScrollView)this.playerRoot).setFillViewport(true);
         ((ScrollView)this.playerRoot).addView((View)this.playerScreen, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -2));
         this.installPlayerGestures(this.playerRoot);
@@ -1504,16 +1530,8 @@ extends Activity {
         name.setTextColor(this.WHITE);
         brand.addView((View)name);
 
-        View spacer = new View((Context)this);
-        TextView recent = this.actionText("History", v -> this.showRecentScreen());
-        recent.setTextSize(13.0f);
-        TextView settings = this.actionText("Settings", v -> this.showSettings());
-        settings.setTextSize(13.0f);
-
+        // Top header keeps branding only; Settings remains in bottom navigation.
         header.addView((View)brand, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-2, -2));
-        header.addView((View)spacer, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, 1, 1.0f));
-        header.addView((View)recent, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(44), this.dp(44)));
-        header.addView((View)settings, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(44), this.dp(44)));
         content.addView((View)header);
     }
 
@@ -1551,7 +1569,7 @@ extends Activity {
     }
 
     private void handleHomeFilterSelection(String filter) {
-        // "Songs" keeps the Home quick-picks view; Albums/Artists open the real views.
+        // Songs opens the full indexed songs list; Albums/Artists open real grouped views.
         if ("Albums".equals(filter)) {
             this.showAlbumList();
             return;
@@ -1560,7 +1578,7 @@ extends Activity {
             this.showArtistList();
             return;
         }
-        this.refreshHomeQuickPicks();
+        this.showSongsScreen();
     }
 
     private void refreshHomeQuickPicks() {
@@ -1573,7 +1591,6 @@ extends Activity {
             if (q.isEmpty() || info.titleLower.contains(q) || info.artistLower.contains(q) || info.albumLower.contains(q)) {
                 picks.add(info);
             }
-            if (picks.size() >= 25) break;
         }
         if (picks.isEmpty()) {
             TextView empty = this.bodyText(q.isEmpty() ? "No songs in your library yet." : "No songs match your search.", 13, false);
@@ -1671,12 +1688,14 @@ extends Activity {
         this.homeNowTitle.setTextSize(15.0f);
         this.homeNowTitle.setTypeface(Typeface.DEFAULT, 1);
         this.homeNowTitle.setMaxLines(1);
+        this.homeNowTitle.setMinHeight(this.dp(20));
         this.homeNowArtist = new TextView((Context)this);
         this.homeNowArtist.setText((CharSequence)"Choose a song from your library");
         this.homeNowArtist.setTextColor(this.SECONDARY);
         this.homeNowArtist.setTextSize(12.0f);
         this.homeNowArtist.setMaxLines(1);
         this.homeNowArtist.setEllipsize(TextUtils.TruncateAt.END);
+        this.homeNowArtist.setMinHeight(this.dp(16));
         nowLabels.addView((View)this.homeNowTitle);
         nowLabels.addView((View)this.homeNowArtist);
         this.homeNowPlaying.addView((View)this.homeNowIcon, (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(this.dp(40), this.dp(40)));
@@ -1688,8 +1707,7 @@ extends Activity {
         LinearLayout recentHeader = new LinearLayout((Context)this);
         recentHeader.setOrientation(0);
         recentHeader.setGravity(16);
-        recentHeader.addView((View)this.sectionTitle("JUMP BACK IN"), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(0, -2, 1.0f));
-        recentHeader.addView((View)this.actionText("See All", v -> this.showRecentScreen()));
+        recentHeader.addView((View)this.sectionTitle("JUMP BACK IN"), (ViewGroup.LayoutParams)new LinearLayout.LayoutParams(-1, -2, 1.0f));
         content.addView((View)recentHeader);
         this.homeRecentList = new LinearLayout((Context)this);
         this.homeRecentList.setOrientation(0);
@@ -1954,13 +1972,22 @@ extends Activity {
     }
 
     private void showSongsScreen() {
+        this.searchVisible = false;
+        if (this.searchInput != null) {
+            this.searchInput.setVisibility(8);
+            this.searchInput.setText((CharSequence)"");
+        }
+        if (this.homeSearchInput != null && !this.homeSearchInput.getText().toString().isEmpty()) {
+            this.syncingSearchText = true;
+            this.homeSearchInput.setText((CharSequence)"");
+            this.syncingSearchText = false;
+        }
+        this.savedSearchQuery = "";
         this.showLibraryDestination((View)this.libraryScreen);
+        this.songRowsDirty = false;
+        this.renderSongRows();
     }
 
-    private void showRecentScreen() {
-        ArrayList<SongInfo> recent = this.recentSongs();
-        this.showCategoryDetail("Recently played", recent, QueueSource.RECENT);
-    }
 
     private void showFavouritesScreen() {
         this.showCategoryDetail("Favourites", this.favouriteSongs(), QueueSource.FAVOURITES);
@@ -2214,44 +2241,14 @@ extends Activity {
     }
 
     private void applyThemeColors() {
-        switch (this.themeName) {
-            case "Light": {
-                this.BLACK = Color.rgb((int)245, (int)247, (int)250);
-                this.SURFACE = -1;
-                this.RED = Color.rgb((int)210, (int)35, (int)55);
-                this.SKY_BLUE = Color.rgb((int)25, (int)115, (int)190);
-                this.WHITE = Color.rgb((int)28, (int)30, (int)36);
-                this.SECONDARY = Color.rgb((int)100, (int)105, (int)115);
-                break;
-            }
-            case "Purple Neon": {
-                this.BLACK = Color.rgb((int)15, (int)7, (int)27);
-                this.SURFACE = Color.rgb((int)35, (int)16, (int)55);
-                this.RED = Color.rgb((int)220, (int)65, (int)255);
-                this.SKY_BLUE = Color.rgb((int)100, (int)245, (int)255);
-                this.WHITE = Color.rgb((int)250, (int)240, (int)255);
-                this.SECONDARY = Color.rgb((int)190, (int)160, (int)210);
-                break;
-            }
-            case "Red": {
-                this.BLACK = Color.rgb((int)35, (int)5, (int)8);
-                this.SURFACE = Color.rgb((int)65, (int)12, (int)17);
-                this.RED = Color.rgb((int)255, (int)45, (int)55);
-                this.SKY_BLUE = Color.rgb((int)255, (int)125, (int)125);
-                this.WHITE = Color.rgb((int)255, (int)245, (int)245);
-                this.SECONDARY = Color.rgb((int)220, (int)170, (int)175);
-                break;
-            }
-            default: {
-                this.themeName = "Dark";
-                this.BLACK = Color.rgb((int)12, (int)12, (int)15);
-                this.SURFACE = Color.rgb((int)25, (int)25, (int)31);
-                this.RED = Color.rgb((int)255, (int)48, (int)69);
-                this.SKY_BLUE = Color.rgb((int)135, (int)206, (int)235);
-                this.WHITE = -1;
-                this.SECONDARY = Color.rgb((int)176, (int)176, (int)186);
-            }
-        }
+        // Dark red premium theme (user-requested). Keep themeName stable for prefs compatibility.
+        this.themeName = "Dark";
+        this.BLACK = Color.parseColor("#100809");
+        this.SURFACE = Color.parseColor("#241014");
+        this.RED = Color.parseColor("#E50935");
+        this.SKY_BLUE = Color.parseColor("#FF244F");
+        this.WHITE = -1;
+        this.SECONDARY = Color.parseColor("#B5A1A5");
         this.PLAYER_BG = this.BLACK;
     }
 
@@ -2261,9 +2258,8 @@ extends Activity {
         popup.getMenu().add(0, 2, 1, (CharSequence)"Sort songs");
         popup.getMenu().add(0, 3, 2, (CharSequence)"Refresh library");
         popup.getMenu().add(0, 6, 3, (CharSequence)"Browse folders");
-        popup.getMenu().add(0, 13, 4, (CharSequence)"Settings");
-        popup.getMenu().add(0, 5, 5, (CharSequence)"About / Developer");
-        popup.getMenu().add(0, 7, 6, (CharSequence)"App Update");
+        popup.getMenu().add(0, 5, 4, (CharSequence)"About / Developer");
+        popup.getMenu().add(0, 7, 5, (CharSequence)"App Update");
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: {
@@ -3805,6 +3801,7 @@ extends Activity {
             if (generation != this.scanGeneration || this.activityDestroyed) {
                 return;
             }
+            // Show cached library immediately on subsequent launches (no blocking rescan).
             if (!cached.isEmpty()) {
                 this.handler.post(() -> {
                     if (generation == this.scanGeneration && !this.activityDestroyed) {
@@ -3813,11 +3810,18 @@ extends Activity {
                         this.showRestoredSongs(cached, "Saved library loaded.");
                     }
                 });
+            } else {
+                this.handler.post(() -> {
+                    if (generation == this.scanGeneration && !this.activityDestroyed) {
+                        this.setLibraryMessage("Scanning your music...");
+                    }
+                });
             }
             MediaLibraryScan scan = this.queryMediaLibrary();
             if (generation != this.scanGeneration || this.activityDestroyed) {
                 return;
             }
+            // On later launches, if cache exists and MediaStore signature matches, keep cached library.
             if (!forceRescan && scan.error == null && !cached.isEmpty() && scan.signature.equals(this.savedLibrarySignature())) {
                 this.handler.post(() -> {
                     if (generation == this.scanGeneration && !this.activityDestroyed) {
@@ -3835,11 +3839,6 @@ extends Activity {
                 });
                 return;
             }
-            this.handler.post(() -> {
-                if (generation == this.scanGeneration && !this.activityDestroyed) {
-                    Log.d((String)TAG, (String)"Scanning music library");
-                }
-            });
             this.handler.post(() -> {
                 if (generation != this.scanGeneration || this.activityDestroyed) {
                     return;
@@ -4095,6 +4094,7 @@ extends Activity {
         boolean favourite = current != null ? this.isFavourite(current) : this.isFavourite(this.currentMediaId());
         this.favouriteButton.setImageResource(favourite ? R.drawable.ic_pk_favourite_filled : R.drawable.ic_pk_favourite);
         this.favouriteButton.setImageTintList(ColorStateList.valueOf((int)(favourite ? this.RED : this.WHITE)));
+        try { NowPlayingUi.stylePillButton(this.favouriteButton, favourite); } catch (Throwable ignore) {}
     }
 
     private void toggleCurrentFavourite() {
@@ -4374,6 +4374,14 @@ extends Activity {
     }
 
     private void refreshSongHighlights() {
+        if (this.homeQuickPicksList == null && this.songList == null && this.detailList == null) return;
+        boolean visible = this.currentScreen == this.homeScreen || this.currentScreen == this.libraryScreen || this.currentScreen == this.detailScreen;
+        if (this.showingPlayerScreen || !visible) {
+            this.stopEqualizerAnimationsInList(this.songList);
+            this.stopEqualizerAnimationsInList(this.homeQuickPicksList);
+            this.stopEqualizerAnimationsInList(this.detailList);
+            return;
+        }
         MediaItem current = this.controller == null ? null : this.controller.getCurrentMediaItem();
         String currentId = current == null ? null : current.mediaId;
         this.refreshSongHighlightsInList(this.songList, currentId);
@@ -4463,54 +4471,70 @@ extends Activity {
 
     private void syncEqualizerIndicator(LinearLayout bars, boolean isCurrent) {
         if (bars == null) return;
-        // stop any existing animators stored as tag
-        Object tag = bars.getTag(0x706B6571);
-        if (tag instanceof java.util.ArrayList) {
-            ArrayList<?> list = (ArrayList<?>)tag;
-            for (Object o : list) {
-                if (o instanceof ValueAnimator) ((ValueAnimator)o).cancel();
+        boolean playing = isCurrent && this.controller != null && this.controller.isPlaying()
+                && this.currentScreen != null && !this.showingPlayerScreen && this.activityResumed;
+        Object existing = bars.getTag(0x706B6571);
+        if (existing instanceof ValueAnimator) {
+            if (playing) {
+                // Already animating this row: do not restart, otherwise the bars
+                // get reset every refresh and never visibly move.
+                if (!((ValueAnimator) existing).isStarted()) {
+                    ((ValueAnimator) existing).start();
+                }
+                return;
             }
+            ((ValueAnimator) existing).cancel();
+            bars.setTag(0x706B6571, (Object) null);
         }
-        boolean playing = isCurrent && this.controller != null && this.controller.isPlaying();
         int minH = this.dp(4);
-        int maxH = this.dp(16);
+        int maxH = this.dp(17);
         if (!playing) {
-            // static/paused: small bars, visible only when current
-            int[] heights = new int[]{this.dp(6), this.dp(10), this.dp(5)};
+            int[] pausedHeights = new int[]{this.dp(7), this.dp(13), this.dp(9)};
             for (int i = 0; i < bars.getChildCount() && i < 3; i++) {
                 View b = bars.getChildAt(i);
                 ViewGroup.LayoutParams lp = b.getLayoutParams();
-                lp.height = isCurrent ? heights[i] : minH;
-                b.setLayoutParams(lp);
-                b.setAlpha(isCurrent ? 1.0f : 0f);
-            }
-            bars.setTag(0x706B6571, (Object)null);
-            return;
-        }
-        ArrayList<ValueAnimator> anims = new ArrayList<ValueAnimator>();
-        int[] base = new int[]{this.dp(7), this.dp(14), this.dp(9)};
-        for (int i = 0; i < bars.getChildCount() && i < 3; i++) {
-            final View b = bars.getChildAt(i);
-            b.setAlpha(1.0f);
-            ValueAnimator va = ValueAnimator.ofInt(minH, maxH);
-            va.setDuration(320L + (i * 90L));
-            va.setRepeatMode(ValueAnimator.REVERSE);
-            va.setRepeatCount(ValueAnimator.INFINITE);
-            va.setStartDelay((long)(i * 110));
-            final int startH = base[i];
-            va.addUpdateListener(animation -> {
-                Object v = animation.getAnimatedValue();
-                int h = v instanceof Integer ? ((Integer)v).intValue() : startH;
-                ViewGroup.LayoutParams lp = b.getLayoutParams();
-                if (lp.height != h) {
-                    lp.height = h;
+                if (lp != null) {
+                    lp.height = isCurrent ? pausedHeights[i] : minH;
                     b.setLayoutParams(lp);
                 }
-            });
-            va.start();
-            anims.add(va);
+                b.setAlpha(isCurrent ? 1.0f : 0f);
+            }
+            return;
         }
-        bars.setTag(0x706B6571, (Object)anims);
+        final View bar0 = bars.getChildCount() > 0 ? bars.getChildAt(0) : null;
+        final View bar1 = bars.getChildCount() > 1 ? bars.getChildAt(1) : null;
+        final View bar2 = bars.getChildCount() > 2 ? bars.getChildAt(2) : null;
+        for (int i = 0; i < bars.getChildCount() && i < 3; i++) {
+            bars.getChildAt(i).setAlpha(1.0f);
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(0.0f, 6.2831855f);
+        animator.setDuration(1180L);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setRepeatMode(ValueAnimator.RESTART);
+        animator.setInterpolator(new android.view.animation.LinearInterpolator());
+        animator.addUpdateListener(animation -> {
+            Object value = animation.getAnimatedValue();
+            float phase = value instanceof Float ? ((Float) value).floatValue() : 0.0f;
+            MainActivity.this.applyEqualizerBar(bar0, phase, 0.0f, minH, maxH);
+            MainActivity.this.applyEqualizerBar(bar1, phase, 2.1f, minH, maxH);
+            MainActivity.this.applyEqualizerBar(bar2, phase, 4.2f, minH, maxH);
+        });
+        animator.start();
+        bars.setTag(0x706B6571, (Object) animator);
+    }
+
+    private void applyEqualizerBar(View bar, float phase, float offset, int minH, int maxH) {
+        if (bar == null) return;
+        float wave = (float) Math.sin(phase + offset);
+        float secondary = (float) Math.sin(phase * 1.7f + offset * 1.3f) * 0.25f;
+        float ratio = 0.5f + 0.5f * wave + secondary;
+        ratio = Math.max(0.0f, Math.min(1.0f, ratio));
+        int height = minH + Math.round((maxH - minH) * ratio);
+        ViewGroup.LayoutParams lp = bar.getLayoutParams();
+        if (lp != null && lp.height != height) {
+            lp.height = height;
+            bar.setLayoutParams(lp);
+        }
     }
 
     private void renderSongRows() {
@@ -4561,7 +4585,7 @@ extends Activity {
             if (!this.libraryMessage.isEmpty()) {
                 this.applyLibraryMessage();
             } else if (total == 0) {
-                this.setLibraryMessage("No songs yet. Add music to your device.");
+                this.setLibraryMessage("No songs found. If you just added music, use Refresh library.");
             } else if (visibleCount == 0) {
                 this.setLibraryMessage("No songs match your search.");
             } else {
@@ -4676,6 +4700,8 @@ extends Activity {
         titleView.setTextSize(15.0f);
         titleView.setTypeface(Typeface.DEFAULT, 1);
         titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setMinHeight(this.dp(20));
         TextView artistView = new TextView((Context)this);
         artistView.setText((CharSequence)(artist + "  \u2022  " + this.formatDuration(duration)));
         artistView.setTextColor(this.SECONDARY);
@@ -4971,7 +4997,11 @@ extends Activity {
         item = preferredItem != null ? preferredItem : (this.controller == null ? null : this.controller.getCurrentMediaItem());
         if (item == null) {
             this.nowTitle.setText((CharSequence)"No song selected");
+            this.nowTitle.setTextColor(this.WHITE);
+            this.nowTitle.setVisibility(0);
             this.nowArtist.setText((CharSequence)"Choose a song from your library");
+            this.nowArtist.setTextColor(this.SECONDARY);
+            this.nowArtist.setVisibility(0);
             this.updateHomeNowPlaying(null);
             if (this.quoteText != null) {
                 this.quoteText.setVisibility(4);
@@ -4984,8 +5014,15 @@ extends Activity {
         }
         MediaMetadata metadata = item.mediaMetadata;
         SongInfo localInfo = this.findSongInfoForItem(item);
-        this.nowTitle.setText((CharSequence)this.displayTitle(metadata, localInfo));
-        this.nowArtist.setText((CharSequence)this.displayArtist(metadata, localInfo));
+        String title = this.displayTitle(metadata, localInfo);
+        String artist = this.displayArtist(metadata, localInfo);
+        this.nowTitle.setText((CharSequence)title);
+        this.nowTitle.setTextColor(this.WHITE);
+        this.nowTitle.setVisibility(0);
+        this.nowTitle.invalidate();
+        this.nowArtist.setText((CharSequence)artist);
+        this.nowArtist.setTextColor(this.SECONDARY);
+        this.nowArtist.setVisibility(0);
         this.updateHomeNowPlaying(item);
         this.updateAlbumArtwork(metadata, item);
         this.updateTitleMarquee();
@@ -5022,6 +5059,18 @@ extends Activity {
             String fromLibrary = MainActivity.artworkText(localInfo.title);
             if (!fromLibrary.isEmpty()) {
                 return fromLibrary;
+            }
+        }
+        if (localInfo != null && localInfo.item != null && localInfo.item.localConfiguration != null && localInfo.item.localConfiguration.uri != null) {
+            String last = localInfo.item.localConfiguration.uri.getLastPathSegment();
+            if (last != null) {
+                last = last.trim();
+                int slash = Math.max(last.lastIndexOf('/'), last.lastIndexOf(':'));
+                if (slash >= 0 && slash + 1 < last.length()) last = last.substring(slash + 1);
+                int dot = last.lastIndexOf('.');
+                if (dot > 0) last = last.substring(0, dot);
+                last = last.replace('_', ' ').replace('-', ' ').trim();
+                if (!last.isEmpty()) return last;
             }
         }
         return "Unknown title";
@@ -5615,6 +5664,8 @@ extends Activity {
         this.repeatButton.setImageResource(repeatOne ? R.drawable.ic_pk_repeat_one : R.drawable.ic_pk_repeat);
         this.repeatButton.setImageTintList(ColorStateList.valueOf((int)(repeatEnabled ? this.RED : this.SECONDARY)));
         this.repeatButton.setContentDescription((CharSequence)(repeatOne ? "Repeat one" : (repeatEnabled ? "Repeat all" : "Repeat")));
+        try { NowPlayingUi.stylePillButton(this.shuffleButton, this.shuffleEnabled); } catch (Throwable ignore) {}
+        try { NowPlayingUi.stylePillButton(this.repeatButton, repeatEnabled); } catch (Throwable ignore) {}
     }
 
     private String formatDuration(long milliseconds) {
@@ -5674,7 +5725,10 @@ extends Activity {
 
     private void showPermissionRequired() {
         Log.w((String)TAG, (String)"Audio permission not granted");
-        this.setActionableLibraryMessage("Music access is off. Tap to open App settings.", v -> this.openAppSettings());
+        this.songInfo.clear();
+        this.sortAndRenderSongs();
+        this.refreshHomeData();
+        this.setActionableLibraryMessage("Allow music access to load your songs. Tap to open App settings.", v -> this.openAppSettings());
     }
 
     private void showLibraryScanError(String error) {
@@ -5875,6 +5929,9 @@ extends Activity {
         ++this.folderScanGeneration;
         ++this.artworkGeneration;
         ++this.artworkCacheGeneration;
+        this.stopEqualizerAnimationsInList(this.songList);
+        this.stopEqualizerAnimationsInList(this.homeQuickPicksList);
+        this.stopEqualizerAnimationsInList(this.detailList);
         this.handler.removeCallbacksAndMessages(null);
         this.artworkHandler.removeCallbacksAndMessages(null);
         this.artworkExecutor.shutdownNow();
