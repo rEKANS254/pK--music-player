@@ -9,20 +9,20 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
- * Java owner for Now Playing visual styling (premium dark-red theme).
+ * Java owner for Now Playing visual styling (original PK black/red theme).
  * Keeps Media3 playback/queue logic in existing code.
  */
 public final class NowPlayingUi {
-    public static final int MAIN_BG = 0xFF100809;
-    public static final int SECONDARY_BG = 0xFF190B0E;
-    public static final int ELEVATED = 0xFF241014;
-    public static final int INTERACTIVE = 0xFF35151D;
-    public static final int PRIMARY_CRIMSON = 0xFFE50935;
-    public static final int BRIGHT_ACCENT = 0xFFFF244F;
+    public static final int MAIN_BG = 0xFF0C0C0F;
+    public static final int SECONDARY_BG = 0xFF19191F;
+    public static final int ELEVATED = 0xFF19191F;
+    public static final int INTERACTIVE = 0xFF2A2A33;
+    public static final int PRIMARY_CRIMSON = 0xFFFF3045;
+    public static final int BRIGHT_ACCENT = 0xFFFF5C6B;
     public static final int PRIMARY_TEXT = 0xFFFFFFFF;
-    public static final int SECONDARY_TEXT = 0xFFB5A1A5;
-    public static final int MUTED_TEXT = 0xFF806D72;
-    public static final int DIVIDER = 0xFF422027;
+    public static final int SECONDARY_TEXT = 0xFFB0B0BA;
+    public static final int MUTED_TEXT = 0xFF80808C;
+    public static final int DIVIDER = 0xFF3A3A46;
 
     private NowPlayingUi() {}
 
@@ -55,7 +55,7 @@ public final class NowPlayingUi {
         bg.setColor(primary ? PRIMARY_TEXT : (active ? INTERACTIVE : ELEVATED));
         bg.setStroke(2, primary ? PRIMARY_TEXT : (active ? PRIMARY_CRIMSON : DIVIDER));
         view.setBackground(bg);
-        view.setColorFilter(primary ? 0xFF35151D : (active ? BRIGHT_ACCENT : Color.WHITE));
+        view.setColorFilter(primary ? 0xFF1A1A20 : (active ? BRIGHT_ACCENT : Color.WHITE));
     }
 
     public static void stylePillButton(ImageView view, boolean active) {

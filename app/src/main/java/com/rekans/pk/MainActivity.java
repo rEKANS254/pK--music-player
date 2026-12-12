@@ -131,13 +131,13 @@ import org.json.JSONObject;
 public class MainActivity
 extends Activity {
     private static final String TAG = "PKMusic";
-    private int BLACK = Color.parseColor("#100809");
-    private int SURFACE = Color.parseColor("#241014");
-    private int RED = Color.parseColor("#E50935");
-    private int SKY_BLUE = Color.parseColor("#FF244F");
+    private int BLACK = Color.parseColor("#0C0C0F");
+    private int SURFACE = Color.parseColor("#19191F");
+    private int RED = Color.parseColor("#FF3045");
+    private int SKY_BLUE = Color.parseColor("#87CEEB");
     private int WHITE = -1;
-    private int SECONDARY = Color.parseColor("#B5A1A5");
-    private int PLAYER_BG = Color.parseColor("#100809");
+    private int SECONDARY = Color.parseColor("#B0B0BA");
+    private int PLAYER_BG = Color.parseColor("#0C0C0F");
     private final int DIALOG_FG = -1;
     private String themeName = "Dark";
     private boolean searchVisible = false;
@@ -801,12 +801,12 @@ extends Activity {
         logo.setOrientation(0);
         TextView letterP = new TextView((Context)this);
         letterP.setText((CharSequence)"p");
-        letterP.setTextColor(this.SKY_BLUE);
+        letterP.setTextColor(this.RED);
         letterP.setTextSize(38.0f);
         letterP.setTypeface(Typeface.DEFAULT, 1);
         TextView letterK = new TextView((Context)this);
         letterK.setText((CharSequence)"k");
-        letterK.setTextColor(this.RED);
+        letterK.setTextColor(this.SKY_BLUE);
         letterK.setTextSize(38.0f);
         letterK.setTypeface(Typeface.DEFAULT, 1);
         logo.addView((View)letterP);
@@ -947,8 +947,8 @@ extends Activity {
         this.vinylDisc.addView((View)this.albumArtwork, (ViewGroup.LayoutParams)new FrameLayout.LayoutParams(-1, -1));
         this.artworkFallback = new TextView((Context)this);
         SpannableString pkPlaceholder = new SpannableString((CharSequence)"pk");
-        pkPlaceholder.setSpan((Object)new ForegroundColorSpan(this.SKY_BLUE), 0, 1, 0);
-        pkPlaceholder.setSpan((Object)new ForegroundColorSpan(this.RED), 1, 2, 0);
+        pkPlaceholder.setSpan((Object)new ForegroundColorSpan(this.RED), 0, 1, 0);
+        pkPlaceholder.setSpan((Object)new ForegroundColorSpan(this.SKY_BLUE), 1, 2, 0);
         pkPlaceholder.setSpan((Object)new StyleSpan(1), 0, 2, 0);
         this.artworkFallback.setText((CharSequence)pkPlaceholder);
         this.artworkFallback.setTextSize(Math.max(56.0f, (float)coverSize / 3.2f));
@@ -1447,9 +1447,9 @@ extends Activity {
         LinearLayout logo = new LinearLayout((Context)this);
         logo.setOrientation(0);
         TextView p = this.bodyText("p", 34, true);
-        p.setTextColor(this.SKY_BLUE);
+        p.setTextColor(this.RED);
         TextView k = this.bodyText("k", 34, true);
-        k.setTextColor(this.RED);
+        k.setTextColor(this.SKY_BLUE);
         logo.addView((View)p);
         logo.addView((View)k);
         if ("PK MUSIC PLAYER".equals(title)) {
@@ -1509,9 +1509,9 @@ extends Activity {
         brand.setOrientation(0);
         brand.setGravity(16);
         TextView p = this.bodyText("p", 30, true);
-        p.setTextColor(this.SKY_BLUE);
+        p.setTextColor(this.RED);
         TextView k = this.bodyText("k", 30, true);
-        k.setTextColor(this.RED);
+        k.setTextColor(this.SKY_BLUE);
         brand.addView((View)p);
         brand.addView((View)k);
         this.homeLogoP = p;
@@ -1526,7 +1526,7 @@ extends Activity {
         this.homeCaret.setVisibility(4);
         brand.addView((View)this.homeCaret);
 
-        TextView name = this.bodyText("  PK Music", 16, true);
+        TextView name = this.bodyText("  PK Music Player", 16, true);
         name.setTextColor(this.WHITE);
         brand.addView((View)name);
 
@@ -2241,14 +2241,14 @@ extends Activity {
     }
 
     private void applyThemeColors() {
-        // Dark red premium theme (user-requested). Keep themeName stable for prefs compatibility.
+        // Original PK Music Player black/red theme. Keep themeName stable for prefs compatibility.
         this.themeName = "Dark";
-        this.BLACK = Color.parseColor("#100809");
-        this.SURFACE = Color.parseColor("#241014");
-        this.RED = Color.parseColor("#E50935");
-        this.SKY_BLUE = Color.parseColor("#FF244F");
+        this.BLACK = Color.parseColor("#0C0C0F");
+        this.SURFACE = Color.parseColor("#19191F");
+        this.RED = Color.parseColor("#FF3045");
+        this.SKY_BLUE = Color.parseColor("#87CEEB");
         this.WHITE = -1;
-        this.SECONDARY = Color.parseColor("#B5A1A5");
+        this.SECONDARY = Color.parseColor("#B0B0BA");
         this.PLAYER_BG = this.BLACK;
     }
 
