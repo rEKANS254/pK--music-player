@@ -155,9 +155,9 @@ jobs:
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           badging="$(aapt dump badging "$APK_PATH")"
           printf '%s\n' "$badging" | grep -q "package: name='com.rekans.pk'"
-          printf '%s\n' "$badging" | grep -q "versionCode='10'"
-          printf '%s\n' "$badging" | grep -q "versionName='2.0.3'"
-          echo "Verified package com.rekans.pk versionCode 10 versionName 2.0.3"
+          printf '%s\n' "$badging" | grep -q "versionCode='11'"
+          printf '%s\n' "$badging" | grep -q "versionName='2.0.4'"
+          echo "Verified package com.rekans.pk versionCode 11 versionName 2.0.4"
 
       - name: Verify trusted release signer digest
         env:
@@ -206,7 +206,7 @@ jobs:
         run: |
           set -eu
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          APK_NAME="PK-Music-Player-dry-run-2.0.3.apk"
+          APK_NAME="PK-Music-Player-dry-run-2.0.4.apk"
           cp "$APK_PATH" "$APK_NAME"
           sha256sum "$APK_NAME" > "${APK_NAME}.sha256"
           sha256sum -c "${APK_NAME}.sha256"
@@ -215,10 +215,10 @@ jobs:
       - name: Upload dry-run APK and checksum artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pk-release-dry-run-2.0.3
+          name: pk-release-dry-run-2.0.4
           path: |
-            PK-Music-Player-dry-run-2.0.3.apk
-            PK-Music-Player-dry-run-2.0.3.apk.sha256
+            PK-Music-Player-dry-run-2.0.4.apk
+            PK-Music-Player-dry-run-2.0.4.apk.sha256
           if-no-files-found: error
           retention-days: 7
 
